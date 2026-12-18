@@ -12,8 +12,8 @@ describe('weatherPenalty — golden values', () => {
   });
 
   it('hot + humid + breezy + high UV stacks penalties', () => {
-    // temp -32, humidity -5, humidity×heat -15, wind -3, pop>10 -3, UV -8 = -66
-    expect(weatherPenalty({ fl: 92, humid: 70, wind: 10, code: 1, pop: 20, uv: 9 })).toBe(-66);
+    // temp -28 (90–95), humidity -5, humidity×heat -15, wind -5 (10–16), pop>10 -3, UV -8 = -64
+    expect(weatherPenalty({ fl: 92, humid: 70, wind: 10, code: 1, pop: 20, uv: 9 })).toBe(-64);
   });
 
   it('a full winter storm case', () => {

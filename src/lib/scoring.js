@@ -7,15 +7,17 @@
 export function weatherPenalty({ fl = 65, humid = 50, wind = 0, code = 0, pop = 0, uv = 0 } = {}) {
   let d = 0;
 
-  // Temperature (feels-like)
-  if (fl >= 62 && fl <= 72) {}
-  else if (fl > 72 && fl <= 78) d -= 3;
-  else if (fl >= 55 && fl < 62) d -= 3;
-  else if (fl > 78 && fl <= 85) d -= 8;
-  else if (fl >= 45 && fl < 55) d -= 8;
-  else if (fl > 85 && fl <= 90) d -= 20;
-  else if (fl >= 32 && fl < 45) d -= 20;
-  else if (fl > 90 && fl <= 95) d -= 32;
+  // Temperature (feels-like). Sweet spot 55–75°F per the cycling temp guide;
+  // cool side softened (45°F is "Good with layers", not a gut-punch).
+  if (fl >= 55 && fl <= 75) {}
+  else if (fl > 75 && fl <= 80) d -= 3;
+  else if (fl >= 50 && fl < 55) d -= 3;
+  else if (fl > 80 && fl <= 85) d -= 8;
+  else if (fl >= 45 && fl < 50) d -= 6;
+  else if (fl > 85 && fl <= 90) d -= 16;
+  else if (fl >= 38 && fl < 45) d -= 12;
+  else if (fl > 90 && fl <= 95) d -= 28;
+  else if (fl >= 32 && fl < 38) d -= 22;
   else if (fl > 95) d -= 45;
   else if (fl < 32) d -= 40;
 
@@ -30,11 +32,10 @@ export function weatherPenalty({ fl = 65, humid = 50, wind = 0, code = 0, pop = 
   else if (fl > 85 && humid > 60) d -= 10;
   else if (fl > 80 && humid > 70) d -= 8;
 
-  // Wind
-  if (wind < 8) {}
-  else if (wind < 12) d -= 3;
-  else if (wind < 16) d -= 8;
-  else if (wind < 20) d -= 15;
+  // Wind. Under 10 mph is ideal/excellent per the guide.
+  if (wind < 10) {}
+  else if (wind < 16) d -= 5;
+  else if (wind < 20) d -= 14;
   else if (wind < 25) d -= 25;
   else d -= 40;
 

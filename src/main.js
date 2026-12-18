@@ -4493,25 +4493,29 @@ function calcConfidence(current, hourly, daily) {
 
   // ── TEMPERATURE (feels-like) ──
   const airTemp = current.temperature_2m ?? fl;
-  // On-bike wind chill below 60°F
+  // On-bike wind chill below 60°F. NWS wind-chill formula in imperial units
+  // (T in °F, V in mph) — V is ground wind plus ~15 mph of self-generated
+  // wind from riding, which is what actually chills a moving cyclist.
   let effectiveFL = fl;
   if (airTemp < 60) {
-    const cyclingWind = (wind * 1.60934) + 24; // km/h: wind + ~15mph cycling
-    const bikeChill = 13.12 + 0.6215 * airTemp - 11.37 * Math.pow(cyclingWind, 0.16) + 0.3965 * airTemp * Math.pow(cyclingWind, 0.16);
+    const cyclingWind = wind + 15; // mph: ground wind + ~15mph cycling speed
+    const v016 = Math.pow(cyclingWind, 0.16);
+    const bikeChill = 35.74 + 0.6215 * airTemp - 35.75 * v016 + 0.4275 * airTemp * v016;
     if (bikeChill < fl - 3) {
       effectiveFL = Math.min(fl, bikeChill);
       factors.push({ text: `Feels ${Math.round(effectiveFL)}°F on the bike`, level: 'warn' });
     }
   }
 
-  if (effectiveFL >= 62 && effectiveFL <= 72)      { /* ideal — no penalty */ }
-  else if (effectiveFL > 72 && effectiveFL <= 78)   { score -= 3; }
-  else if (effectiveFL >= 55 && effectiveFL < 62)   { score -= 3; }
-  else if (effectiveFL > 78 && effectiveFL <= 85)   { score -= 8; factors.push({ text: 'Warm — hydrate extra', level: 'warn' }); }
-  else if (effectiveFL >= 45 && effectiveFL < 55)   { score -= 8; factors.push({ text: 'Cool — consider arm warmers', level: 'warn' }); }
-  else if (effectiveFL > 85 && effectiveFL <= 90)   { score -= 20; factors.push({ text: 'Hot — ride early or late', level: 'bad' }); }
-  else if (effectiveFL >= 32 && effectiveFL < 45)   { score -= 20; factors.push({ text: 'Cold — full layers needed', level: 'bad' }); }
-  else if (effectiveFL > 90 && effectiveFL <= 95)   { score -= 32; factors.push({ text: 'Very hot — heat risk', level: 'bad' }); }
+  if (effectiveFL >= 55 && effectiveFL <= 75)       { /* sweet spot — no penalty */ }
+  else if (effectiveFL > 75 && effectiveFL <= 80)   { score -= 3; }
+  else if (effectiveFL >= 50 && effectiveFL < 55)   { score -= 3; }
+  else if (effectiveFL > 80 && effectiveFL <= 85)   { score -= 8; factors.push({ text: 'Warm — hydrate extra', level: 'warn' }); }
+  else if (effectiveFL >= 45 && effectiveFL < 50)   { score -= 6; factors.push({ text: 'Cool — arm/leg warmers', level: 'warn' }); }
+  else if (effectiveFL > 85 && effectiveFL <= 90)   { score -= 16; factors.push({ text: 'Hot — ride early or late', level: 'bad' }); }
+  else if (effectiveFL >= 38 && effectiveFL < 45)   { score -= 12; factors.push({ text: 'Cold — layers needed', level: 'warn' }); }
+  else if (effectiveFL > 90 && effectiveFL <= 95)   { score -= 28; factors.push({ text: 'Very hot — heat risk', level: 'bad' }); }
+  else if (effectiveFL >= 32 && effectiveFL < 38)   { score -= 22; factors.push({ text: 'Very cold — ice hazard', level: 'bad' }); }
   else if (effectiveFL > 95)                        { score -= 45; factors.push({ text: 'Extreme heat — consider skipping', level: 'bad' }); }
   else if (effectiveFL < 32)                        { score -= 40; factors.push({ text: 'Freezing — icy roads likely', level: 'bad' }); }
 
@@ -4527,10 +4531,9 @@ function calcConfidence(current, hourly, daily) {
   else if (effectiveFL > 80 && humid > 70) { score -= 8; }
 
   // ── WIND ──
-  if (wind < 8)        { /* calm */ }
-  else if (wind < 12)  { score -= 3; }
-  else if (wind < 16)  { score -= 8;  factors.push({ text: `${Math.round(wind)} mph wind — noticeable`, level: 'warn' }); }
-  else if (wind < 20)  { score -= 15; factors.push({ text: `${Math.round(wind)} mph wind — hard work`, level: 'warn' }); }
+  if (wind < 10)       { /* calm — ideal/excellent */ }
+  else if (wind < 16)  { score -= 5;  factors.push({ text: `${Math.round(wind)} mph wind — noticeable`, level: 'warn' }); }
+  else if (wind < 20)  { score -= 14; factors.push({ text: `${Math.round(wind)} mph wind — hard work`, level: 'warn' }); }
   else if (wind < 25)  { score -= 25; factors.push({ text: `${Math.round(wind)} mph wind — exhausting`, level: 'bad' }); }
   else                 { score -= 40; factors.push({ text: `${Math.round(wind)} mph wind — dangerous`, level: 'bad' }); }
 
