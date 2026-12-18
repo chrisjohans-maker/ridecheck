@@ -13,11 +13,11 @@ export function weatherPenalty({ fl = 65, humid = 50, wind = 0, code = 0, pop = 
   else if (fl > 75 && fl <= 80) d -= 3;
   else if (fl >= 50 && fl < 55) d -= 3;
   else if (fl > 80 && fl <= 85) d -= 8;
-  else if (fl >= 45 && fl < 50) d -= 6;
+  else if (fl >= 45 && fl < 50) d -= 8;
   else if (fl > 85 && fl <= 90) d -= 16;
-  else if (fl >= 38 && fl < 45) d -= 12;
+  else if (fl >= 38 && fl < 45) d -= 18;
   else if (fl > 90 && fl <= 95) d -= 28;
-  else if (fl >= 32 && fl < 38) d -= 22;
+  else if (fl >= 32 && fl < 38) d -= 28;
   else if (fl > 95) d -= 45;
   else if (fl < 32) d -= 40;
 

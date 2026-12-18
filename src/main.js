@@ -4511,11 +4511,11 @@ function calcConfidence(current, hourly, daily) {
   else if (effectiveFL > 75 && effectiveFL <= 80)   { score -= 3; }
   else if (effectiveFL >= 50 && effectiveFL < 55)   { score -= 3; }
   else if (effectiveFL > 80 && effectiveFL <= 85)   { score -= 8; factors.push({ text: 'Warm — hydrate extra', level: 'warn' }); }
-  else if (effectiveFL >= 45 && effectiveFL < 50)   { score -= 6; factors.push({ text: 'Cool — arm/leg warmers', level: 'warn' }); }
+  else if (effectiveFL >= 45 && effectiveFL < 50)   { score -= 8; factors.push({ text: 'Cool — arm/leg warmers', level: 'warn' }); }
   else if (effectiveFL > 85 && effectiveFL <= 90)   { score -= 16; factors.push({ text: 'Hot — ride early or late', level: 'bad' }); }
-  else if (effectiveFL >= 38 && effectiveFL < 45)   { score -= 12; factors.push({ text: 'Cold — layers needed', level: 'warn' }); }
+  else if (effectiveFL >= 38 && effectiveFL < 45)   { score -= 18; factors.push({ text: 'Cold — full layers needed', level: 'warn' }); }
   else if (effectiveFL > 90 && effectiveFL <= 95)   { score -= 28; factors.push({ text: 'Very hot — heat risk', level: 'bad' }); }
-  else if (effectiveFL >= 32 && effectiveFL < 38)   { score -= 22; factors.push({ text: 'Very cold — ice hazard', level: 'bad' }); }
+  else if (effectiveFL >= 32 && effectiveFL < 38)   { score -= 28; factors.push({ text: 'Very cold — ice hazard', level: 'bad' }); }
   else if (effectiveFL > 95)                        { score -= 45; factors.push({ text: 'Extreme heat — consider skipping', level: 'bad' }); }
   else if (effectiveFL < 32)                        { score -= 40; factors.push({ text: 'Freezing — icy roads likely', level: 'bad' }); }
 
