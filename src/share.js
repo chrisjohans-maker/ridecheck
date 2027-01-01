@@ -1,7 +1,8 @@
-// The /r/ page: the globe a rider texted from Insights. Everything comes from
-// the link's "#" part (src/lib/sharelink.js); nothing is fetched but the page.
+// The /r/ page: the globe a rider texted from Insights. A short link, /r/<id>,
+// reads the rides from RideCheck's server (netlify/functions/reach.mjs); a long
+// one, /r/#…, carries them after the "#" (src/lib/sharelink.js).
 import './miles.css';
-import { decodeReach } from './lib/sharelink.js';
+import { decodeReach, reachIdFromPath } from './lib/sharelink.js';
 import { distanceInContext, EARTH_MI } from './lib/context.js';
 import { mountMiles } from './lib/milessheet.js';
 
@@ -34,5 +35,23 @@ function show(hash) {
   return sheet;
 }
 
-let current = show(location.hash);
-window.addEventListener('hashchange', () => { current?.destroy(); current = show(location.hash); });
+const bad = msg => { document.getElementById('reach').innerHTML = `<p class="r-bad">${msg}</p>`; };
+const id = reachIdFromPath(location.pathname);
+let current = null;
+if (id) {
+  // The rides are on the server, not in the link: the footer's line about
+  // the link carrying them would be wrong.
+  document.getElementById('rHow')?.remove();
+  document.getElementById('reach').innerHTML = '<p class="r-wait">Loading the rides…</p>';
+  fetch('/.netlify/functions/reach?id=' + id)
+    .then(async res => {
+      if (res.status === 404 || res.status === 400) return bad('There are no rides behind this link. Ask for it to be sent again.');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const { f } = await res.json();
+      current = show(f);
+    })
+    .catch(() => bad("Couldn't load the rides. Check your connection and reload the page."));
+} else {
+  current = show(location.hash);
+  window.addEventListener('hashchange', () => { current?.destroy(); current = show(location.hash); });
+}

@@ -14,7 +14,7 @@ import { windStrategy, latestSafeStart } from './lib/advice.js';
 import { computeInsights, lastRideLike } from './lib/insights.js';
 import { homeFor, distanceInContext, contextLine } from './lib/context.js';
 import { mountMiles } from './lib/milessheet.js';
-import { encodeReach, reachUrl } from './lib/sharelink.js';
+import { encodeReach, reachUrl, shortReachUrl, isReachId } from './lib/sharelink.js';
 import './miles.css';
 import { weatherSvg, uiIcon } from './lib/weather-icons.js';
 import { updateAvailable } from './lib/version.js';
@@ -3216,13 +3216,15 @@ async function shareInsightsImage(btn) {
   if (!el) return;
   btn.disabled = true;
   btn.style.visibility = 'hidden';
+  // The short link is made while the image renders, so it adds no wait.
+  const linkP = insightsShareLink().catch(() => null);
   try {
     if (document.fonts?.ready) await document.fonts.ready;
     const canvas = await html2canvas(el, { backgroundColor: null, scale: 2 });
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('capture failed');
     const file = new File([blob], 'ridecheck-insights.png', { type: 'image/png' });
-    const text = insightsShareText();
+    const text = insightsShareText(await linkP);
     if (text && navigator.canShare && navigator.canShare({ files: [file], text })) {
       await navigator.share({ files: [file], text });
     } else if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -3254,7 +3256,7 @@ async function shareInsightsImage(btn) {
 // lines to each city passed, a replay of the season, and the cities with the
 // date each was reached. The globe (src/lib/globe.js) loads the first time
 // the sheet opens, so it costs nothing until then and works offline after.
-// Nothing about the rider's location leaves the phone.
+// Nothing leaves the phone unless the rider texts it (insightsShareLink).
 let milesScope = null;   // set by renderLogInsights: { rides, home, trip, scopeLabel, allTime }
 let milesState = null;   // the mounted sheet while open
 const loadGlobe = () => import('./lib/globe.js');
@@ -3292,19 +3294,36 @@ function setupMilesSheet() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && milesSheetOpen()) closeMilesSheet(); });
 }
 
-// The text that goes with the Insights image: the total, the Insights line,
-// and a link that opens the globe for whoever gets it (src/lib/sharelink.js;
-// the rides travel inside the link, nothing is uploaded). Null when there's
-// no Insights line to go with it.
-function insightsShareText() {
+// The link that opens the globe for whoever gets the text: a short /r/<id>
+// (the data kept on RideCheck's server, netlify/functions/reach.mjs), or with
+// no connection the long /r/#… that carries the data itself
+// (src/lib/sharelink.js). Null when there's no Insights line to go with it.
+async function insightsShareLink() {
   if (!milesScope) return null;
   const { rides, home, trip, scopeLabel } = milesScope;
   const frag = encodeReach({ home, rides, scope: scopeLabel, unit: appState.unit, trip });
   if (!frag) return null;
+  try {
+    const res = await fetchWithTimeout('/.netlify/functions/reach', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ f: frag }),
+    }, 3000);
+    if (res.ok) {
+      const { id } = await res.json();
+      if (isReachId(id)) return shortReachUrl(location.origin, id);
+    }
+  } catch (e) { console.warn('Short link failed, sending the long one:', e); }
+  return reachUrl(location.origin, frag);
+}
+
+// The text that goes with the Insights image: the total, the Insights line,
+// and the globe link, last, so iMessage shows it as a preview card.
+function insightsShareText(link) {
+  if (!milesScope || !link) return null;
+  const { rides, trip, scopeLabel } = milesScope;
   const total = rides.reduce((x, e) => x + (e.distanceMi || 0), 0);
   const dist = appState.unit === 'km' ? `${Math.round(total * 1.60934).toLocaleString()} km` : `${Math.round(total).toLocaleString()} mi`;
   const when = scopeLabel === 'All time' ? 'so far' : `in ${scopeLabel}`;
-  return `${dist} of riding ${when}. ${contextLine(trip)}. Watch it on a globe: ${reachUrl(location.origin, frag)}`;
+  return `${dist} of riding ${when}. ${contextLine(trip)}. Watch it on a globe: ${link}`;
 }
 
 function setupInsightsShare() {
