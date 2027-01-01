@@ -17,7 +17,7 @@ import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
 import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
-import { buildGearList } from './lib/gear.js';
+import { buildGearList, alignGearWithFuel } from './lib/gear.js';
 import html2canvas from 'html2canvas-pro';
 
 // Build id baked in at build time (Vite `define`); 'dev' in un-built contexts.
@@ -1392,7 +1392,11 @@ function renderGear() {
     ? estimateDuration(appState.distanceMi, appState.rideType)
     : null;
   const duration = getDurationBucket(durationMins);
-  const items   = buildGearList(current, hourly, appState.rideType, duration, appState.bikeType, appState.intensity, appState.tempUnit);
+  const fuelPlan = appState.distanceMi
+    ? buildFuelingPlan(current, appState.distanceMi, appState.rideType, appState.weightKg, appState.intensity, appState.bikeType, appState.elevationM)
+    : null;
+  const items   = alignGearWithFuel(buildGearList(current, hourly, appState.rideType, duration, appState.bikeType, appState.intensity, appState.tempUnit),
+    fuelPlan, { indoor: appState.rideType === 'stationary' || appState.bikeType === 'stationary' });
   const gearResult = $('gearResult');
   gearResult.classList.remove('hidden');
 
