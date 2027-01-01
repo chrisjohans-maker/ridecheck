@@ -185,22 +185,27 @@ export function buildIndoorGearList(duration) {
 // and fuel to carry. The rules above only know the duration bucket, so Prep used
 // to say "2 water bottles" under What to wear and "3 bottles" under Hydration,
 // and list gels twice. Bottle lines take the plan's count; the gel/bar lines
-// collapse into one with the plan's numbers. Storage items (bento box, vest,
-// refill points) and electrolytes are left alone.
+// collapse into one with the plan's numbers. Outdoors the bottle line carries
+// at most two (the cages) and names the refill stops for the rest, which stands
+// in for the separate "Plan water refill points" line. Storage items (bento box,
+// vest) and electrolytes are left alone.
 export function alignGearWithFuel(gear, plan, { indoor = false } = {}) {
   if (!plan) return gear;
   const isFuel = g => g.cat === 'Hydration & fuel' && /\b(gels?|bars?)\b/i.test(g.name) && !/bento|top-tube/i.test(g.name);
   const fuelItems = gear.filter(isFuel);
   const realFood = fuelItems.some(g => /real food/i.test(g.name));
-  const hasRefill = gear.some(g => /refill|hydration vest/i.test(g.name));
-  const b = plan.bottles;
+  const hasVest = gear.some(g => /hydration vest/i.test(g.name));
+  const b = indoor ? plan.bottles : (plan.carryBottles ?? Math.min(plan.bottles, 2));
+  const stops = indoor ? 0 : (plan.refillStops ?? 0);
   const out = [];
   let fuelPlaced = false;
   for (const g of gear) {
     if (g.cat === 'Hydration & fuel' && /^[\d–+]+ (water )?bottles?/.test(g.name)) {
       const name = g.name.replace(/^[\d–+]+ (water )?bottles?/, (m, water) => `${b} ${water || ''}bottle${b === 1 ? '' : 's'}`);
-      const cages = !indoor && b > 2 && !hasRefill ? ' — more than two cages hold, so plan a refill' : '';
-      out.push({ ...g, name, reason: `${plan.waterOz} oz to carry for this ride${cages}` });
+      const refill = stops ? ` — two bottles won't hold it, so plan ${stops} refill stop${stops === 1 ? '' : 's'}${hasVest ? ' (fewer with a vest)' : ''}` : '';
+      out.push({ ...g, name, reason: `${plan.waterOz} oz to drink on this ride${refill}` });
+    } else if (stops && /^Plan water refill points$/.test(g.name)) {
+      continue; // the bottle line now says how many stops
     } else if (isFuel(g)) {
       if (fuelPlaced || !plan.totalCarbsDuring) continue;
       fuelPlaced = true;

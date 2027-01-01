@@ -1,6 +1,8 @@
 // Fueling + recovery-nutrition plans (pure).
 import { estimateDuration, elevationCalorieMult, elevationHydrationMult } from './duration.js';
 
+export const BOTTLE_ML = 620; // 21 oz
+
 export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intensity, bikeType, elevationM = 0) {
   if (!distanceMi) return null;
 
@@ -26,7 +28,11 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
   // Water needs: replace 80% of sweat loss (can\u0027t fully replace during effort)
   const waterMl = Math.round(totalSweatMl * 0.8);
   const waterOz = Math.round(waterMl * 0.0338);
-  const bottles = Math.ceil(waterMl / 500); // 500ml per bottle
+  // Fills of a standard 21 oz cage bottle. Most bikes have two cages, so past
+  // two bottles the rest is refills on the road, not more bottles to carry.
+  const bottles = Math.ceil(waterMl / BOTTLE_ML);
+  const carryBottles = isIndoor ? bottles : Math.min(bottles, 2);
+  const refillStops = isIndoor ? 0 : Math.ceil(Math.max(0, bottles - 2) / 2);
 
   // Carb needs during ride: 30-90g/hr depending on intensity + duration
   const ebikeAdjFuel = bikeType === 'ebike' ? 0.55 : 1.0;
@@ -107,7 +113,7 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
   }
 
   return {
-    durationMins, distanceMi, waterMl, waterOz, bottles,
+    durationMins, distanceMi, waterMl, waterOz, bottles, carryBottles, refillStops,
     totalCarbsDuring, gelsNeeded: totalCarbsDuring > 0 ? Math.ceil(totalCarbsDuring / 22) : 0,
     barsNeeded: totalCarbsDuring > 0 ? Math.ceil(totalCarbsDuring / 35) : 0, sodiumMg, isHot, events,
   };
