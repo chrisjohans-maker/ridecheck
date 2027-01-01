@@ -17,7 +17,7 @@ import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
 import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
-import { buildGearList, alignGearWithFuel } from './lib/gear.js';
+import { buildGearList, alignGearWithFuel, airFeels } from './lib/gear.js';
 import { bestRideWindow, rideStarts } from './lib/window.js';
 import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide } from './lib/plan.js';
 import html2canvas from 'html2canvas-pro';
@@ -1808,7 +1808,7 @@ function renderFueling(cond) {
       <div style="font-size:0.72rem;font-weight:600;color:var(--text-muted);margin-bottom:8px;">🍫 On-bike fuel — tap for the scored breakdown</div>
       <div style="display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;">${foodPickChipsHtml(['Energy gel', 'Energy bar', 'Banana', 'Dates', 'Clif Bloks', 'Stroopwafel'])}</div>
     </div>
-    <p class="fueling-note">${appState.bikeType === 'ebike' ? '⚡ E-bike: estimates reduced ~50% for assisted effort. ' : ''}Based on ${distLabel} ${appState.rideType} ride at ${toDisplay(current.apparent_temperature)}${unitLabel()}${appState.elevationM && appState.elevationM > 800 ? ` · ${Math.round(appState.elevationM)}m elevation` : ""}. Assumes ${Math.round(appState.weightKg)}kg rider.</p>
+    <p class="fueling-note">${appState.bikeType === 'ebike' ? '⚡ E-bike: estimates reduced ~50% for assisted effort. ' : ''}Based on ${distLabel} ${appState.rideType} ride at ${airFeels(current.temperature_2m, current.apparent_temperature, appState.tempUnit)}${appState.elevationM && appState.elevationM > 800 ? ` · ${Math.round(appState.elevationM)}m elevation` : ""}. Assumes ${Math.round(appState.weightKg)}kg rider.</p>
   `;
   wireFoodPickChips(el);
 }
@@ -1871,7 +1871,7 @@ function renderNutrition(cond) {
       <div style="font-size:0.72rem;font-weight:600;color:var(--text-muted);margin-bottom:8px;">🏁 Recovery picks — tap for the scored breakdown</div>
       <div style="display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;">${foodPickChipsHtml(['Chocolate milk', 'Rice bowl', 'Chicken breast', 'Greek yogurt', 'Sweet potato', 'Berries'])}</div>
     </div>
-    <p class="nutrition-note">Based on ${plan.durationMins < 60 ? plan.durationMins+'min' : Math.round(plan.durationMins/60*10)/10+'hr'} ${appState.rideType} ride at ${toDisplay(current.apparent_temperature)}${unitLabel()}${appState.elevationM && appState.elevationM > 800 ? ` · ${Math.round(appState.elevationM)}m elevation` : ''}. Assumes ${Math.round(appState.weightKg)}kg rider.</p>
+    <p class="nutrition-note">Based on ${plan.durationMins < 60 ? plan.durationMins+'min' : Math.round(plan.durationMins/60*10)/10+'hr'} ${appState.rideType} ride at ${airFeels(current.temperature_2m, current.apparent_temperature, appState.tempUnit)}${appState.elevationM && appState.elevationM > 800 ? ` · ${Math.round(appState.elevationM)}m elevation` : ''}. Assumes ${Math.round(appState.weightKg)}kg rider.</p>
   `;
   wireFoodPickChips(el);
 }

@@ -130,3 +130,31 @@ describe('buildIndoorGearList', () => {
     expect(names(long)).toContain('Gels/bars + real food within reach');
   });
 });
+
+// The ride table shows air temperature; the kit is chosen on feels-like. The
+// reason quotes both so the two screens can be read together.
+describe('kit reasons — temperature wording', () => {
+  const base = (current, intensity = 'moderate', unit = 'F') =>
+    buildGearList({ wind_speed_10m: 5, uv_index: 1, weather_code: 3, ...current }, emptyHourly, 'road', 'medium', 'road', intensity, unit)
+      .find(g => g.name.startsWith('Bib') || g.name.startsWith('Thermal'));
+
+  it('quotes air, then feels-like', () => {
+    expect(base({ temperature_2m: 41, apparent_temperature: 36 }).reason).toBe('Cold: 41°F, feels 36°F — keep legs and core warm');
+  });
+  it('quotes one number when they round the same', () => {
+    expect(base({ temperature_2m: 66.2, apparent_temperature: 65.8 }).reason).toBe('Perfect temp: 66°F');
+  });
+  it('names the effort that moved the bracket', () => {
+    expect(base({ temperature_2m: 53, apparent_temperature: 50 }, 'hard').reason).toBe('Perfect temp for a hard effort: 53°F, feels 50°F');
+  });
+  it('says snow, not freezing, when it snows above freezing', () => {
+    expect(base({ temperature_2m: 36, apparent_temperature: 34, weather_code: 71 }).reason).toMatch(/^Snow: 36°F, feels 34°F/);
+  });
+  it('works in °C', () => {
+    expect(base({ temperature_2m: 41, apparent_temperature: 36 }, 'moderate', 'C').reason).toBe('Cold: 5°C, feels 2°C — keep legs and core warm');
+  });
+  it('gives gloves a reason that reads', () => {
+    const gear = buildGearList({ temperature_2m: 53, apparent_temperature: 50, wind_speed_10m: 5, weather_code: 3 }, emptyHourly, 'road', 'medium', 'road', 'hard', 'F');
+    expect(gear.find(g => g.name === 'Light cycling gloves').reason).toBe("Hands don't warm up with effort — fingers numb below 52°F feels-like");
+  });
+});
