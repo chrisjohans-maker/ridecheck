@@ -21,6 +21,8 @@ import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
 import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
+import { fetchWithTimeout } from './lib/net.js';
+import { knownPlace, openMeteoGeocodeUrl, fromOpenMeteo } from './lib/places.js';
 import { buildGearList, alignGearWithFuel, airFeels } from './lib/gear.js';
 import { bestRideWindow, rideStarts } from './lib/window.js';
 import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide, onRide } from './lib/plan.js';
@@ -109,14 +111,7 @@ const appState = {
 // ─── DOM ──────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
 
-// ─── COMPAT HELPERS ───────────────────────────────────────────
-// AbortSignal.timeout() not available on iOS < 16.4 — polyfill it
-function fetchWithTimeout(url, opts, ms) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return fetch(url, { ...opts, signal: controller.signal })
-    .finally(() => clearTimeout(timer));
-}
+// fetchWithTimeout (src/lib/net.js): one time limit for headers and body.
 
 // Current wall-clock time at the *searched location*, using Open-Meteo's utc_offset_seconds.
 // Forecast time strings (Open-Meteo + our NWS mapping) are location-local naive, so comparing
@@ -175,9 +170,14 @@ function getLastUsed() {
   try { return JSON.parse(localStorage.getItem('ridecheck_last') || 'null'); } catch { return null; }
 }
 function setLastUsed(postal, label) {
-  const city = appState.geo?.city || label.split(',')[0];
-  const state = appState.geo?.state || '';
-  localStorage.setItem('ridecheck_last', JSON.stringify({ postal, label, city, state, fetchedAt: Date.now() }));
+  const g = appState.geo || {};
+  const city = g.city || label.split(',')[0];
+  // The coordinates too, so reopening the app goes straight to the forecast
+  // without looking the place up again (see runCheck).
+  localStorage.setItem('ridecheck_last', JSON.stringify({
+    postal, label, city, state: g.state || '', country: g.country || '',
+    lat: g.lat, lon: g.lon, fetchedAt: Date.now(),
+  }));
 }
 
 // ─── INIT (runs once on page load) ───────────────────────────
@@ -619,8 +619,20 @@ async function fetchSuggestions(query) {
 
   try {
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=6&addressdetails=1&featuretype=city,town,village,postcode`;
-    const res = await fetchWithTimeout(url, { headers: { 'Accept-Language': 'en' } }, 8000);
-    const data = await res.json();
+    let data;
+    try {
+      const res = await fetchWithTimeout(url, { headers: { 'Accept-Language': 'en' } }, 8000);
+      if (!res.ok) throw new Error('Nominatim HTTP ' + res.status);
+      data = await res.json();
+    } catch (err) {
+      // OpenStreetMap down or blocked: Open-Meteo's geocoder still suggests places.
+      console.warn('Nominatim suggestions failed:', err);
+      const places = await geocodeOpenMeteo(query, 6);
+      if (query !== $('postalInput').value.trim()) return; // typed on meanwhile
+      _acResults = places.map(p => ({ ...p, postal: '', icon: '🏙️', detail: [p.state, p.countryName].filter(Boolean).join(', '), displayName: p.label }));
+      renderDropdown(_acResults);
+      return;
+    }
     _acResults = data.map(d => {
       const addr = d.address || {};
       const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || d.display_name.split(',')[0].trim();
@@ -754,35 +766,59 @@ async function runCheckFromGeo(geo) {
     renderAll();
   } catch (err) {
     console.error(err);
-    hideLoading();
-    $('searchHint').textContent = 'Something went wrong. Please try again.';
+    checkFailed("Couldn't get the forecast. Check your connection, then tap Check conditions to try again.");
   }
+}
+
+// A check that didn't make it: clear both spinners (the overlay, and the
+// "Loading Chicago…" one a reopened app shows on the search screen) and say
+// what to do. Leaving either spinning reads as the app being stuck.
+function checkFailed(msg) {
+  hideLoading();
+  $('searchReturning')?.classList.add('hidden');
+  $('searchHint').textContent = msg;
 }
 
 // Run check from free-text query (fallback if no autocomplete pick)
 async function runCheckFromQuery(query) {
   showLoading('Locating…');
+  let geo = null, nominatimErr = null;
   try {
     // Try as postal code first, then free text
     const isPostal = /^[A-Z0-9 -]{2,10}$/i.test(query) && query.length <= 10;
-    let geo = isPostal ? await geocodePostal(query) : null;
+    geo = isPostal ? await geocodePostal(query) : null;
     if (!geo) geo = await geocodeFreeText(query);
-    if (!geo) {
-      hideLoading();
-      $('searchHint').textContent = 'Location not found. Try a different city name.';
-      return;
+  } catch (err) { nominatimErr = err; console.warn('Nominatim failed:', err); }
+  // OpenStreetMap's geocoder is free and rate-limited, and phone networks share
+  // addresses. When it's down, blocked or finds nothing, ask Open-Meteo's.
+  if (!geo) {
+    try { geo = await geocodeOpenMeteo(query); }
+    catch (err) {
+      console.warn('Open-Meteo geocoding failed:', err);
+      if (nominatimErr) {
+        checkFailed("Couldn't look that place up. Check your connection, then tap Check conditions to try again.");
+        return;
+      }
     }
-    await runCheckFromGeo(geo);
-  } catch (err) {
-    console.error(err);
-    hideLoading();
-    $('searchHint').textContent = 'Something went wrong. Please try again.';
   }
+  if (!geo) {
+    checkFailed('Location not found. Try a different city name.');
+    return;
+  }
+  await runCheckFromGeo(geo);
+}
+
+async function geocodeOpenMeteo(query, count = 1) {
+  const res = await fetchWithTimeout(openMeteoGeocodeUrl(query, count), {}, 8000);
+  if (!res.ok) throw new Error('Open-Meteo geocoding HTTP ' + res.status);
+  const places = fromOpenMeteo(await res.json());
+  return count === 1 ? (places[0] || null) : places;
 }
 
 async function geocodeFreeText(query) {
   const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1&addressdetails=1`;
   const res = await fetchWithTimeout(url, { headers: { 'Accept-Language': 'en' } }, 8000);
+  if (!res.ok) throw new Error('Nominatim HTTP ' + res.status);
   const data = await res.json();
   if (!data.length) return null;
   const d = data[0];
@@ -795,8 +831,11 @@ async function geocodeFreeText(query) {
 
 
 // ─── MAIN ORCHESTRATOR ────────────────────────────────────────
-// runCheck: used by saved locations + auto-load (accepts postal or city string)
+// runCheck: used by saved locations + auto-load (accepts postal or city string).
+// A place already looked up on this device goes straight to the forecast.
 async function runCheck(query) {
+  const place = knownPlace(query, [getLastUsed(), ...getLocationHistory(), ...getSaved()]);
+  if (place) return runCheckFromGeo(place);
   return runCheckFromQuery(query);
 }
 
@@ -1031,6 +1070,7 @@ function switchToApp(geo) {
 async function geocodePostal(postal) {
   const url = `https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(postal)}&format=json&limit=1&addressdetails=1`;
   const res = await fetchWithTimeout(url, { headers: { 'Accept-Language': 'en' } }, 8000);
+  if (!res.ok) throw new Error('Nominatim HTTP ' + res.status);
   const data = await res.json();
   if (!data.length) return null;
   const d = data[0];
