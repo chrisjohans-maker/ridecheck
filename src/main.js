@@ -1280,6 +1280,7 @@ function setupGearTab() {
       appState.rideType = bikeTypeToRideType(appState.bikeType);
       localStorage.setItem('ridecheck_bike_type', appState.bikeType);
       localStorage.setItem('ridecheck_ride_type', appState.rideType);
+      if (appState.bikeType !== 'stationary') localStorage.setItem(OUTDOOR_BIKE_KEY, appState.bikeType);
       if (appState.weather) renderGear();
       renderPrepSummary();
     });
@@ -1552,6 +1553,24 @@ function planDayLabel(date, long = false) {
 }
 const WET_WORD = { drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storms: 'Storms' };
 const BIKE_LABEL = { road: 'Road', gravel: 'Gravel', mtb: 'MTB', commuter: 'Commuter', ebike: 'E-bike' };
+// An indoor (stationary) setup has no ride plan, and the bike type sticks, so
+// one trainer session used to hide the plan with no word why. Planning a ride
+// switches back to the rider's outdoor bike: the last one picked, else the
+// most recent outdoor bike in the log, else road.
+const OUTDOOR_BIKE_KEY = 'ridecheck_outdoor_bike';
+const isIndoorSetup = () => appState.rideType === 'stationary' || appState.bikeType === 'stationary';
+function outdoorBike() {
+  const saved = localStorage.getItem(OUTDOOR_BIKE_KEY);
+  if (BIKE_LABEL[saved]) return saved;
+  const last = getRideLog().filter(e => BIKE_LABEL[e?.bikeType] && typeof e.date === 'string').sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  return last ? last.bikeType : 'road';
+}
+function switchToOutdoorBike() {
+  const bike = outdoorBike();
+  document.querySelector(`.ride-pill[data-bike="${bike}"]`)?.click();
+  showToast(`Switched to ${BIKE_LABEL[bike]} · Stationary is still in Prep`);
+}
+const INDOOR_NOTE = '<div class="gl-indoor">\u{1F3E0} Indoor setup \u00b7 <button class="gl-plan" data-plan-go="keep">Plan an outdoor ride \u203a</button></div>';
 // "Last ride near 42°F: Dec 14 · 28 mi · 👍 Good — 'forgot gloves'" from the
 // rider's own log (src/lib/insights.js), or '' when there's no such ride yet.
 const FEEL_WORD = { great: ['😄', 'Great'], good: ['👍', 'Good'], tough: ['😤', 'Tough'], bad: ['😞', 'Bad'] };
@@ -1579,7 +1598,12 @@ function renderRidePlan(plan, items) {
   const gearSec = $('sectionGear');
   if (gearSec) gearSec.style.display = plan?.w ? 'none' : '';   // the pack list below replaces it
   if (!el) return;
-  if (!plan) { el.innerHTML = ''; return; }
+  if (!plan) {
+    el.innerHTML = isIndoorSetup()
+      ? '<div class="rp-card"><div class="rp-eyebrow">Your ride</div><div class="rp-indoor">\u{1F3E0} Set to indoor: the gear and fueling below are for the trainer.</div><button class="rp-plan-btn" data-plan-go="keep">Plan an outdoor ride</button></div>'
+      : '';
+    return;
+  }
   if (plan.w && !renderRidePlan._fuelOpened && $('sectionFueling')) { $('sectionFueling').open = true; renderRidePlan._fuelOpened = true; }
 
   const D = appState.weather.daily;
@@ -1709,6 +1733,7 @@ function setupRidePlan() {
     const go = e.target.closest('[data-plan-go]');
     if (!go) return;
     e.preventDefault();
+    if (isIndoorSetup()) switchToOutdoorBike();
     if (go.dataset.planGo !== 'keep') setPlan(go.dataset.planGo, null);
     if (!$('forecastDayOverlay')?.classList.contains('hidden')) closeForecastDayDetail();
     document.querySelector('.nav-item[data-tab="tabGear"]')?.click();
@@ -3085,7 +3110,7 @@ function setupSettings() {
       const keys = ['ridecheck_saved','ridecheck_last','ridecheck_log','ridecheck_profiles',
                     'ridecheck_onboarded','ridecheck_dark','ridecheck_unit','ridecheck_weight',
                     'ridecheck_weight_unit','ridecheck_ride_type','ridecheck_intensity',
-                    'ridecheck_dist_unit','ridecheck_distance','ridecheck_bike_type',
+                    'ridecheck_dist_unit','ridecheck_distance','ridecheck_bike_type','ridecheck_outdoor_bike',
                     'ridecheck_bike_name',
                     'ridecheck_weight_skipped',
                     'ridecheck_history',
@@ -3589,11 +3614,11 @@ function openForecastDayDetail(dayIndex) {
         <div class="forecast-detail-window-label">${escHtml(qual)}</div>
         <div class="forecast-detail-window-time">${fmt(best.start)} – ${fmt(best.finish)}</div>
         <div class="forecast-detail-window-meta">${fl}${unitLabel()} · ${windStr} · ${(WMO_CODES[inp.code] || {}).icon || ''}</div>
-        ${appState.rideType === 'stationary' || appState.bikeType === 'stationary' ? '' : `<button class="rp-plan-btn" data-plan-go="${d.t}">Plan this ride</button>`}
+        <button class="rp-plan-btn" data-plan-go="${d.t}">Plan this ride</button>
       </div>`;
   } else {
     bestWindowHtml = `<div class="forecast-detail-window forecast-detail-no-window">No great riding window — tough conditions all day</div>`
-      + (best && !(appState.rideType === 'stationary' || appState.bikeType === 'stationary') ? `<button class="rp-plan-btn" data-plan-go="${d.t}">Plan this ride anyway</button>` : '');
+      + (best ? `<button class="rp-plan-btn" data-plan-go="${d.t}">Plan this ride anyway</button>` : '');
   }
 
   // Hourly breakdown for the day
@@ -3786,6 +3811,7 @@ function renderGlanceable(current, hourly, score) {
   } else {
     el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + planLink + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   }
+  if (indoor) el.innerHTML += INDOOR_NOTE;
 }
 
 
