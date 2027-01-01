@@ -4582,17 +4582,23 @@ function renderWeekForecast(daily) {
     if (hourly?.time) {
       const dayStr = t;
       hourScores = [];
-      
+      // Only hours with daylight count — the same rule as the Today and
+      // day-detail window finders (it used to score 5 AM–9 PM, so a January
+      // "evening" window landed after a 4:30 sunset).
+      const sunriseH = daily.sunrise?.[i] ? new Date(daily.sunrise[i]).getHours() : 5;
+      const sunsetH  = daily.sunset?.[i]  ? new Date(daily.sunset[i]).getHours()  : 21;
+      const rideHour = hour => hour >= 5 && hour <= 21 && daylightPenalty(hour, sunriseH, sunsetH) !== null;
+
       hourly.time.forEach((ht, hi) => {
         if (!ht.startsWith(dayStr)) return;
         const hour = new Date(ht).getHours();
-        if (hour < 5 || hour > 21) return; // skip overnight
-        
+        if (!rideHour(hour)) return; // dark, or overnight
+
         // Shared per-hour scorer — see src/lib/scoring.js
         const input = hourInputs(hourly, hi);
         const r = scoreHour(input);
         hourRuns.push({ i: hi, hour, input, r });
-        hourScores.push(Math.max(0, Math.min(100, 100 + r.delta)));
+        hourScores.push(Math.max(0, Math.min(100, 100 + r.delta + daylightPenalty(hour, sunriseH, sunsetH))));
       });
       
       // Find best 3-hour window and its position
@@ -4614,7 +4620,7 @@ function renderWeekForecast(daily) {
       hourly.time.forEach((ht, hi) => {
         if (!ht.startsWith(dayStr)) return;
         const hour = new Date(ht).getHours();
-        if (hour < 5 || hour > 21) return;
+        if (!rideHour(hour)) return;
         const codeH = hourly.weather_code[hi] ?? 0;
         const flH = hourly.apparent_temperature?.[hi] ?? hourly.temperature_2m[hi];
         if ([95,96,99].includes(codeH)) hasStorms = true;
@@ -4648,7 +4654,7 @@ function renderWeekForecast(daily) {
       }
       
       // Determine best window timing for verdict
-      const windowStartHour = 5 + bestWindowStart; // hours array starts at 5AM
+      const windowStartHour = hourRuns[bestWindowStart]?.hour ?? 12; // scored hours start at sunrise, not 5 AM
       const isMorning = windowStartHour < 11;
       const isAfternoon = windowStartHour >= 12 && windowStartHour < 17;
       const isEvening = windowStartHour >= 17;
@@ -4673,7 +4679,7 @@ function renderWeekForecast(daily) {
     score = Math.max(0, Math.min(100, score));
     
     // Store timing info for verdict labels
-    const windowHour = bestWindowStart != null ? 5 + bestWindowStart : null;
+    const windowHour = bestWindowStart != null ? (hourRuns[bestWindowStart]?.hour ?? null) : null;
     const allDayGood = hourScores != null && hourScores.length > 0 && Math.min(...hourScores) >= 50;
     const timingHint = allDayGood ? 'all-day' 
       : windowHour !== null && windowHour < 11 ? 'morning'
