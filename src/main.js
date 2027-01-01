@@ -1201,24 +1201,7 @@ function setupGearTab() {
   // toggles share the .unit-btn class (this used to catch them too, so a tap on
   // "lb" set the distance unit to undefined and cleared every toggle).
   document.querySelectorAll('.unit-btn[data-unit]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.unit-btn[data-unit]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      const prevUnit = appState.unit;
-      appState.unit = btn.dataset.unit;
-      localStorage.setItem('ridecheck_dist_unit', appState.unit);
-      // Convert existing value if any
-      const input = $('distanceInput');
-      if (input.value && prevUnit !== appState.unit) {
-        const val = parseFloat(input.value);
-        if (!isNaN(val)) {
-          input.value = appState.unit === 'km'
-            ? Math.round(val * 1.60934)
-            : Math.round(val * 0.621371);
-        }
-      }
-      updateDistanceAndRender();
-    });
+    btn.addEventListener('click', () => setDistUnit(btn.dataset.unit));
   });
 
   // Distance input
@@ -1303,6 +1286,30 @@ function setupGearTab() {
     });
   }
 
+}
+
+// mi / km, from Prep's pills or Settings' "Distance unit": one place, so both
+// controls agree, the choice survives a reload (ridecheck_dist_unit), the ride
+// distance box converts (30 mi → 48 km, not a silent 30 km), and every view
+// showing a distance redraws.
+function setDistUnit(unit) {
+  if (unit !== 'mi' && unit !== 'km') return;
+  const prev = appState.unit;
+  appState.unit = unit;
+  localStorage.setItem('ridecheck_dist_unit', unit);
+  document.querySelectorAll('.unit-btn[data-unit]').forEach(b => b.classList.toggle('active', b.dataset.unit === unit));
+  const label = $('btnDistUnit');
+  if (label) label.textContent = unit;
+  const input = $('distanceInput');
+  if (input?.value && prev !== unit) {
+    const val = parseFloat(input.value);
+    if (!isNaN(val)) input.value = unit === 'km' ? Math.round(val * 1.60934) : Math.round(val * 0.621371);
+  }
+  updateDistanceAndRender();
+  if (prev === unit) return;
+  if (appState.weather) renderAll();
+  renderLogStats();
+  renderLogEntries();
 }
 
 function updateDistanceAndRender() {
@@ -2037,6 +2044,9 @@ function hideLoading()    { $('loadingOverlay').classList.add('hidden'); }
 // ─── TEMPERATURE UNIT ─────────────────────────────────────────
 function setupTempUnit() {
   const stored = localStorage.getItem('ridecheck_unit');
+  // Settings' distance toggle used to save "mi"/"km" here, the temperature's
+  // key; it was never a temperature, so clear it.
+  if (stored === 'mi' || stored === 'km') localStorage.removeItem('ridecheck_unit');
   if (stored === 'C') {
     appState.tempUnit = 'C';
     $('btnTempUnit').textContent = '°C';
@@ -2056,12 +2066,7 @@ function setupTempUnit() {
   if (distBtn) {
     distBtn.textContent = appState.unit === 'km' ? 'km' : 'mi';
     distBtn.addEventListener('click', () => {
-      appState.unit = appState.unit === 'mi' ? 'km' : 'mi';
-      distBtn.textContent = appState.unit === 'km' ? 'km' : 'mi';
-      localStorage.setItem('ridecheck_unit', appState.unit);
-      if (appState.weather) renderAll();
-      renderLogStats();
-      renderLogEntries();
+      setDistUnit(appState.unit === 'mi' ? 'km' : 'mi');
       showToast('Distance: ' + (appState.unit === 'km' ? 'kilometers' : 'miles'));
     });
   }
