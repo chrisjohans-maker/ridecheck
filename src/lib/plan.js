@@ -120,3 +120,47 @@ export function resolvePlan(saved, { today, nowHour }) {
 // Key for a plan's pack checklist: one list per ride day, so moving the start
 // time keeps what's already packed (ticks are by item name; new items start unticked).
 export const packKey = w => w.start.slice(0, 10);
+
+// ── After the ride ───────────────────────────────────────────────────────────
+// A picked plan is saved as a snapshot so the app can ask how it went once the
+// finish time has passed. Wall-clock strings compare and subtract as UTC so the
+// browser's own time zone never enters into it.
+const wallMs = t => Date.parse(`${t.slice(0, 16)}:00Z`);
+
+// What to remember about a picked ride. `setup`: { bikeType, rideType, distanceMi,
+// unit, intensity }; `startRow`: the plan's first hour row.
+export function rideSnapshot(w, { verdictText, setup, startRow }) {
+  return {
+    date: w.start.slice(0, 10), start: w.start, finish: w.finish, mins: w.mins,
+    ...setup, verdict: verdictText ?? null,
+    tempF: startRow?.air ?? null, code: startRow?.code ?? null,
+  };
+}
+
+// Should the app ask about this ride now? Returns null, or { snap, entry } where
+// `entry` is a log entry that already covers the ride but has no feel yet (a
+// Strava import) — then the question is only how it felt. A ride counts as
+// logged when the log has an entry that day from two hours before the start on.
+// Asks from the finish until `windowH` hours after it.
+export function ridePrompt(snap, log, now, { windowH = 36, earlyH = 2 } = {}) {
+  if (!snap?.finish || snap.answered || !now) return null;
+  const t = wallMs(now), fin = wallMs(snap.finish);
+  if (!(t >= fin) || t - fin > windowH * 3600e3) return null;
+  const from = wallMs(snap.start) - earlyH * 3600e3;
+  const entry = (log || []).find(e => typeof e?.date === 'string' && e.date.slice(0, 10) === snap.date && wallMs(e.date) >= from);
+  if (entry) return entry.feel ? null : { snap, entry };
+  return { snap, entry: null };
+}
+
+// The log entry for a planned ride, in the same shape as a manually logged one.
+export function logEntryFromRide(snap, feel, { id, location = null, icon = '🚲', label = null } = {}) {
+  const mi = snap.distanceMi || null;
+  const unit = snap.unit === 'km' ? 'km' : 'mi';
+  return {
+    id, date: `${snap.start.slice(0, 16)}:00`,
+    bike: null, bikeType: snap.bikeType || snap.rideType || 'road',
+    distanceMi: mi, distanceVal: mi ? Math.round((unit === 'km' ? mi * 1.60934 : mi) * 10) / 10 : null, distanceUnit: unit,
+    durationMins: snap.mins || null, feel, rideType: snap.rideType || 'road', notes: null, location,
+    tempF: snap.tempF, weatherIcon: icon, weatherLabel: label, source: 'plan',
+  };
+}

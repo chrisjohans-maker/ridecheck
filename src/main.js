@@ -19,7 +19,7 @@ import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
 import { buildGearList, alignGearWithFuel } from './lib/gear.js';
 import { bestRideWindow, rideStarts } from './lib/window.js';
-import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey } from './lib/plan.js';
+import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide } from './lib/plan.js';
 import html2canvas from 'html2canvas-pro';
 
 // Build id baked in at build time (Vite `define`); 'dev' in un-built contexts.
@@ -185,6 +185,7 @@ function init() {
   setupSaveButton();
   setupGearTab();
   setupRidePlan();
+  setupAfterRide();
   setupDarkMode();
   setupTempUnit();
   setupProfiles();
@@ -956,6 +957,7 @@ function renderAll() {
     () => renderWeeklyGoal(),
     () => { renderWeekForecast(weather.daily); renderMiniOutlook(); },
     () => renderGear(),
+    () => renderAfterRide(),
     () => renderBestWindow(weather.hourly),
     () => renderConditionsPills(calcConfidence(current, weather.hourly).factors),
   ];
@@ -1430,8 +1432,105 @@ function computePlan() {
   if (!best) return { date, di, picked: p.picked, none: true };
   const starts = best.fits ? rideStarts(H, opts(date)) : [];
   const w = (p.startHour != null && starts.find(s => s.startHour === p.startHour)) || best;
-  return { date, di, picked: p.picked, w, best, starts, mins, sunset: D.sunset?.[di],
+  const plan = { date, di, picked: p.picked, w, best, starts, mins, sunset: D.sunset?.[di],
     rows: planRows(H, w), verdict: planVerdict(H, w), wet: wetAround(H, w) };
+  if (p.picked) {
+    // On the day, a "best window" pick is pinned to its start, so the ride can
+    // start and finish (it would otherwise slide forward every hour).
+    if (date === ln.date && p.startHour == null && w.fits) setPlan(date, w.startHour);
+    keepRideSnapshot(plan);
+  }
+  return plan;
+}
+
+// ─── AFTER THE RIDE ───────────────────────────────────────────
+// The picked ride is remembered past its start; once its finish time has gone
+// by, Today asks how it went — one tap logs it with the plan's distance, time
+// and conditions (or, for a ride Strava already synced, just sets the feel).
+const RIDE_KEY = 'ridecheck_ride';
+function getRideSnapshot() { try { return JSON.parse(localStorage.getItem(RIDE_KEY) || 'null'); } catch { return null; } }
+function keepRideSnapshot(plan) {
+  const prev = getRideSnapshot();
+  const snap = rideSnapshot(plan.w, {
+    verdictText: plan.verdict.caution ? `Ride with caution: ${plan.verdict.caution.label}` : verdictText(plan.verdict),
+    setup: { bikeType: appState.bikeType, rideType: appState.rideType, distanceMi: appState.distanceMi || null, unit: appState.unit, intensity: appState.intensity },
+    startRow: plan.rows[0],
+  });
+  if (prev?.start === snap.start && prev.answered) snap.answered = prev.answered;
+  localStorage.setItem(RIDE_KEY, JSON.stringify(snap));
+}
+function locationWall() {
+  const ln = locationNow(), m = Math.round((ln.hourF - ln.hour) * 60);
+  return `${ln.date}T${String(ln.hour).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+const FEELS = [['great', '😄', 'Great'], ['good', '👍', 'Good'], ['tough', '😤', 'Tough'], ['bad', '😞', 'Bad']];
+
+function renderAfterRide() {
+  const el = $('afterRide');
+  if (!el) return;
+  const pr = appState.weather ? ridePrompt(getRideSnapshot(), getRideLog(), locationWall()) : null;
+  if (!pr) { el.innerHTML = ''; el.style.display = 'none'; return; }
+  const { snap, entry } = pr;
+  const today = locationNow().date;
+  const yest = new Date(Date.parse(today + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
+  const day = snap.date === today ? 'Today' : snap.date === yest ? 'Yesterday' : new Date(snap.date + 'T12:00:00').toLocaleDateString([], { weekday: 'long' });
+  const dist = mi => appState.unit === 'km' ? `${Math.round(mi * 1.60934 * 10) / 10} km` : `${Math.round(mi * 10) / 10} mi`;
+  const meta = entry
+    ? `${entry.source === 'strava' ? 'Synced from Strava' : 'In your log'}${entry.distanceMi ? ` · ${dist(entry.distanceMi)}` : ''}${entry.durationMins ? ` · ${hrsMins(entry.durationMins)}` : ''}`
+    : `${day} ${fmtClock(snap.start)} – ${fmtClock(snap.finish)} · ${BIKE_LABEL[snap.bikeType] || cap1(snap.rideType || 'road')}${snap.distanceMi ? ` · ${dist(snap.distanceMi)}` : ''}`;
+  el.style.display = 'block';
+  el.innerHTML = `<div class="rp-card ar-card">
+      <button class="ar-x" data-ar="skip" aria-label="I didn't ride">✕</button>
+      <div class="rp-eyebrow">After your ride</div>
+      <div class="ar-q">${entry ? 'How did it feel?' : `How was ${snap.date === today ? 'your' : `${day.toLowerCase() === 'yesterday' ? "yesterday's" : day + "'s"}`} ride?`}</div>
+      <div class="rp-meta">${escHtml(meta)}${snap.verdict ? `<br>Forecast: ${escHtml(snap.verdict)}` : ''}</div>
+      <div class="ar-feels">${FEELS.map(([k, e, l]) => `<button class="ar-feel" data-ar-feel="${k}"><span>${e}</span>${l}</button>`).join('')}</div>
+      ${entry ? '' : `<div class="ar-foot"><button class="rp-link" data-ar="edit">Different distance or time?</button><button class="rp-link ar-skip" data-ar="skip">I didn't ride</button></div>`}
+    </div>`;
+}
+
+function answerRide(how) {
+  const snap = getRideSnapshot();
+  if (!snap) return;
+  snap.answered = how;
+  localStorage.setItem(RIDE_KEY, JSON.stringify(snap));
+}
+
+function logPlannedRide(feel) {
+  const snap = getRideSnapshot();
+  const pr = ridePrompt(snap, getRideLog(), locationWall());
+  if (!pr) return renderAfterRide();
+  const log = getRideLog();
+  let entry = pr.entry && log.find(e => e.id === pr.entry.id);
+  if (entry) entry.feel = feel;
+  else {
+    const wmo = WMO_CODES[snap.code] || {};
+    entry = logEntryFromRide(snap, feel, { id: Date.now(), location: appState.geo?.label || null, icon: wmo.icon || '🚲', label: wmo.label || null });
+    const at = log.findIndex(e => (e.date || '') < entry.date);   // newest first
+    log.splice(at < 0 ? log.length : at, 0, entry);
+  }
+  saveRideLog(log);
+  answerRide('logged');
+  if (navigator.vibrate) navigator.vibrate(40);
+  renderLogEntries();
+  updateLogSubtitle();
+  if (typeof renderLogStats === 'function') renderLogStats();
+  if (typeof renderWeeklyGoal === 'function') renderWeeklyGoal();
+  renderRecoveryCard(entry);
+  const streak = calcStreak(getRideLog());
+  showToast(`Ride logged${streak > 1 ? ` · 🔥 ${streak} weeks in a row` : ''}`);
+  renderAfterRide();
+}
+
+function setupAfterRide() {
+  $('afterRide')?.addEventListener('click', e => {
+    const f = e.target.closest('[data-ar-feel]');
+    if (f) return logPlannedRide(f.dataset.arFeel);
+    const a = e.target.closest('[data-ar]');
+    if (!a) return;
+    if (a.dataset.ar === 'skip') { answerRide('skipped'); return renderAfterRide(); }
+    if (a.dataset.ar === 'edit') { answerRide('edit'); renderAfterRide(); openLogSheet(); }
+  });
 }
 
 const fmtClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
