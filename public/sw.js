@@ -1,4 +1,4 @@
-// Precaches the app shell (index.html + built JS bundle) on install so a
+// Precaches the app shell (index.html + the built files it loads) on install so a
 // dropped connection doesn't just break the app. Still network-first when
 // online for both navigation and assets, so every deploy is picked up
 // immediately — this cache is purely an offline fallback, not the update
@@ -10,7 +10,9 @@ async function cacheShell() {
   const htmlRes = await fetch('/', { cache: 'no-store' });
   const html = await htmlRes.text();
   await cache.put('/', new Response(html, { headers: { 'Content-Type': 'text/html' } }));
-  const scriptSrcs = [...html.matchAll(/<script[^>]+src="(\/assets\/[^"]+)"/g)].map(m => m[1]);
+  // Every built file the page loads up front: the entry script, the chunks it
+  // preloads, and its stylesheets.
+  const scriptSrcs = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(m => m[1]))];
   await Promise.all(scriptSrcs.map(async src => {
     try {
       const res = await fetch(src, { cache: 'no-store' });
