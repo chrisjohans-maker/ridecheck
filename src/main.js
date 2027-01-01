@@ -18,6 +18,7 @@ import { parseBackup, mergeRides } from './lib/backup.js';
 import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
 import { buildGearList, alignGearWithFuel } from './lib/gear.js';
+import { bestRideWindow } from './lib/window.js';
 import html2canvas from 'html2canvas-pro';
 
 // Build id baked in at build time (Vite `define`); 'dev' in un-built contexts.
@@ -791,71 +792,29 @@ async function runCheck(query) {
 }
 
 // ─── BEST WINDOW ──────────────────────────────────────────────
+// Ride length the window finders plan for: the entered or saved distance, else
+// 25 mi (the same assumption the latest-start tip makes, and says).
+function rideMins() { return estimateDuration(appState.distanceMi || 25, appState.rideType); }
+function rideDistLabel() {
+  const mi = appState.distanceMi || 25;
+  return appState.unit === 'km' ? `${Math.round(mi * 1.60934)} km` : `${Math.round(mi)} mi`;
+}
+
+// Today's best window for the ride's length, starting from the next hour
+// (src/lib/window.js). bestStart/bestEnd keep the old shape for the callers;
+// `finish` is when the ride ends.
 function calcBestWindow(hourly) {
   if (!hourly?.time?.length) return null;
-
   const ln = locationNow();
-  const nowHour = ln.hour;
-  const nowDate = ln.date;
-
-  // Get sunset/sunrise hours
-  const sunsetRaw = appState.weather?.daily?.sunset?.[0];
-  const sunriseRaw = appState.weather?.daily?.sunrise?.[0];
-  const sunsetH = sunsetRaw ? new Date(sunsetRaw).getHours() : 20;
-  const sunriseH = sunriseRaw ? new Date(sunriseRaw).getHours() : 5;
-
-  // Score each FUTURE hour within daylight
-  const scored = [];
-  for (let i = 0; i < hourly.time.length; i++) {
-    const t = hourly.time[i] || '';
-    // Extract date and hour from string (avoid Date parsing entirely)
-    const tDate = t.slice(0, 10); // "2026-07-01"
-    const tHour = parseInt(t.slice(11, 13)) || 0; // 9, 10, 11...
-
-    // Only today's hours
-    if (tDate !== nowDate) continue;
-    // Only future hours (current hour is borderline — include if just started)
-    if (tHour <= nowHour) continue;
-    // Only daylight hours; the sunset hour and the one before it take a penalty
-    const dusk = daylightPenalty(tHour, sunriseH, sunsetH);
-    if (dusk === null) continue;
-
-    const inp  = hourInputs(hourly, i);
-    const { fl, wind, pop, code } = inp;
-
-    // Shared per-hour scorer — see src/lib/scoring.js
-    const score = 100 + weatherPenalty(inp) + dusk;
-
-    scored.push({
-      time: t,
-      hour: tHour,
-      score: Math.max(0, Math.min(100, score)),
-      wmo: WMO_CODES[code] || { icon:'☀️', label:'Clear' },
-      fl: fl, wind: wind, pop: pop
-    });
-  }
-
-  if (scored.length === 0) return null;
-
-  // Find best 1-3 hour consecutive window
-  let bestScore = 0, bestStart = scored[0], bestEnd = scored[0];
-  for (let i = 0; i < scored.length; i++) {
-    let sum = 0, count = 0;
-    for (let j = i; j < Math.min(i + 3, scored.length); j++) {
-      // Only consecutive hours
-      if (j > i && scored[j].hour !== scored[j-1].hour + 1) break;
-      sum += scored[j].score;
-      count++;
-      const avg = sum / count;
-      if (avg > bestScore) {
-        bestScore = avg;
-        bestStart = scored[i];
-        bestEnd = scored[j];
-      }
-    }
-  }
-
-  return { score: Math.round(bestScore), bestStart, bestEnd, hours: scored };
+  const daily = appState.weather?.daily;
+  const di = Math.max(0, daily?.time?.indexOf(ln.date) ?? 0);
+  const w = bestRideWindow(hourly, { date: ln.date, sunrise: daily?.sunrise?.[di], sunset: daily?.sunset?.[di], mins: rideMins(), fromHour: ln.hour + 1 });
+  if (!w) return null;
+  const at = i => {
+    const inp = hourInputs(hourly, i);
+    return { time: hourly.time[i], hour: parseInt(hourly.time[i].slice(11, 13)), fl: inp.fl, wind: inp.wind, pop: inp.pop, wmo: WMO_CODES[inp.code] || { icon:'☀️', label:'Clear' } };
+  };
+  return { ...w, bestStart: at(w.startIdx), bestEnd: at(w.idx[w.idx.length - 1]) };
 }
 
 
@@ -881,8 +840,8 @@ function renderBestWindow(hourly) {
   card.style.border = '';
 
   const fmt = d => (d instanceof Date ? d : new Date(d)).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
-  const startStr = fmt(result.bestStart.time);
-  const endStr   = fmt(result.bestEnd.time);
+  const startStr = fmt(result.start);
+  const endStr   = fmt(result.finish);
 
   // Pick icon based on conditions
   const icon = result?.bestStart?.wmo?.icon || '🚲';
@@ -2551,7 +2510,7 @@ function shareConditions() {
   const best    = calcBestWindow(appState.weather.hourly);
   const bestStr = best && best.score >= 40
     ? `
-Best window: ${new Date(best.bestStart.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})} – ${new Date(best.bestEnd.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}`
+Best window: ${new Date(best.start).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})} – ${new Date(best.finish).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}${best.fits ? '' : ` (not enough daylight for ${rideDistLabel()})`}`
     : '';
 
   const aqLevel = appState.airQuality?.current?.us_aqi != null
@@ -3267,8 +3226,7 @@ function openForecastDayDetail(dayIndex) {
   }
   dayHourly.apparent_temperature = idx.map(i => hourly.apparent_temperature?.[i] ?? hourly.temperature_2m[i]);
 
-  const daily = appState.weather?.daily;
-  const best = calcBestWindowForDay(dayHourly, daily?.sunrise?.[dayIndex], daily?.sunset?.[dayIndex]);
+  const best = d.window;
 
   // Build sheet content
   const dayDate  = new Date(d.t + 'T12:00:00');
@@ -3299,16 +3257,17 @@ function openForecastDayDetail(dayIndex) {
   let bestWindowHtml = '';
   if (best && best.score >= 35) {
     const fmt = t => new Date(t).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
-    const fl  = toDisplay(best.bestStart.fl);
-    const wind = toWindDisplay(best.bestStart.wind);
-    const wd  = windDir(best.bestStart.wind_dir);
+    const inp = hourInputs(hourly, best.startIdx);
+    const fl  = toDisplay(inp.fl);
+    const wind = toWindDisplay(inp.wind);
+    const wd  = windDir(hourly.wind_direction_10m?.[best.startIdx]);
     const windStr = wd ? `${wind} ${wd.label}` : wind;
-    const qual = best.score >= 70 ? 'Best window' : best.score >= 50 ? 'Decent window' : 'Best available';
+    const qual = !best.fits ? `Not enough daylight for ${rideDistLabel()} · longest` : `${best.score >= 70 ? 'Best window' : best.score >= 50 ? 'Decent window' : 'Best available'} · ${rideDistLabel()}`;
     bestWindowHtml = `
       <div class="forecast-detail-window">
-        <div class="forecast-detail-window-label">${qual}</div>
-        <div class="forecast-detail-window-time">${fmt(best.bestStart.time)} – ${fmt(best.bestEnd.time)}</div>
-        <div class="forecast-detail-window-meta">${fl}${unitLabel()} · ${windStr} · ${best.bestStart.wmo?.icon || ''}</div>
+        <div class="forecast-detail-window-label">${escHtml(qual)}</div>
+        <div class="forecast-detail-window-time">${fmt(best.start)} – ${fmt(best.finish)}</div>
+        <div class="forecast-detail-window-meta">${fl}${unitLabel()} · ${windStr} · ${(WMO_CODES[inp.code] || {}).icon || ''}</div>
       </div>`;
   } else {
     bestWindowHtml = `<div class="forecast-detail-window forecast-detail-no-window">No great riding window — tough conditions all day</div>`;
@@ -3365,35 +3324,6 @@ function openForecastDayDetail(dayIndex) {
   } catch(e) { console.error('Forecast detail error:', e); }
 }
 
-// Best window for any day (no "must be in the future" filter). Same per-hour
-// scorer and daylight rule as calcBestWindow — it used to run its own cruder
-// brackets and treat 6 AM–8 PM as daylight all year.
-function calcBestWindowForDay(hourly, sunriseRaw, sunsetRaw) {
-  if (!hourly?.time?.length) return null;
-  const sunriseH = sunriseRaw ? new Date(sunriseRaw).getHours() : 6;
-  const sunsetH  = sunsetRaw  ? new Date(sunsetRaw).getHours()  : 20;
-  const scored = [];
-  hourly.time.forEach((t, i) => {
-    const time = new Date(t);
-    const dusk = daylightPenalty(time.getHours(), sunriseH, sunsetH);
-    if (dusk === null) return; // dark — not a riding window
-    const inp = hourInputs(hourly, i);
-    const score = Math.max(0, Math.min(100, 100 + weatherPenalty(inp) + dusk));
-    scored.push({ time, fl: inp.fl, wind: inp.wind, pop: inp.pop, wmo: WMO_CODES[inp.code] || {}, score, wind_dir: hourly.wind_direction_10m?.[i] });
-  });
-
-  if (!scored.length) return null;
-  const best = scored.reduce((a, b) => a.score > b.score ? a : b);
-  if (best.score < 20) return null;
-
-  // Find contiguous window around best hour
-  const bestIdx = scored.indexOf(best);
-  let start = bestIdx, end = bestIdx;
-  while (start > 0 && scored[start-1].score >= best.score * 0.75) start--;
-  while (end < scored.length-1 && scored[end+1].score >= best.score * 0.75) end++;
-
-  return { bestStart: scored[start], bestEnd: scored[end], score: best.score };
-}
 
 function closeForecastDayDetail() {
   const sheet = $('forecastDaySheet');
@@ -3447,34 +3377,23 @@ function renderGlanceable(current, hourly, score) {
   else if (fl < 75) kit = 'shorts and jersey';
   else               kit = 'light kit and sunscreen';
 
-  // Best window
+  // Best window — as long as the ride, start to finish
   let windowText = '';
   const fmt = t => new Date(t).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
-  // bestWindow only contains future daylight hours — show directly
-  if (bestWindow && bestWindow.score >= 40) {
-    const startHour = new Date(bestWindow.bestStart.time).getHours();
-    if (fl >= 85 && startHour >= 11) {
-      windowText = 'Ride <span class="gl-time">early morning</span> \u2014 afternoon is too hot';
-    } else {
-      if (bestWindow.bestStart.time === bestWindow.bestEnd.time) {
-        windowText = 'Ride at <span class="gl-time">' + fmt(bestWindow.bestStart.time) + '</span>';
-      } else {
-        windowText = 'Ride <span class="gl-time">' + fmt(bestWindow.bestStart.time) + ' \u2013 ' + fmt(bestWindow.bestEnd.time) + '</span>';
-      }
-    }
-  } else if (bestWindow && bestWindow.score >= 20) {
-    const startHour = new Date(bestWindow.bestStart.time).getHours();
-    if (fl >= 85 && startHour >= 11) {
-      windowText = 'Ride <span class="gl-time">early morning</span> if possible';
-    } else {
-      if (bestWindow.bestStart.time === bestWindow.bestEnd.time) {
-        windowText = 'Best window at <span class="gl-time">' + fmt(bestWindow.bestStart.time) + '</span>';
-      } else {
-        windowText = 'Best window <span class="gl-time">' + fmt(bestWindow.bestStart.time) + ' \u2013 ' + fmt(bestWindow.bestEnd.time) + '</span>';
-      }
-    }
+  const span = w => '<span class="gl-time">' + fmt(w.start) + ' \u2013 ' + fmt(w.finish) + '</span>';
+  const hotAfternoon = w => fl >= 85 && w.startHour >= 11;
+  let timeLead = true;   // false when the lead isn't a time ("No daylight left…"), so the kit can't read "…today in tights"
+  if (!bestWindow) {
+    windowText = 'No daylight left to ride today'; timeLead = false;
+  } else if (!bestWindow.fits) {
+    windowText = 'Not enough daylight left for ' + rideDistLabel() + ' today'; timeLead = false;
+  } else if (bestWindow.score >= 40) {
+    windowText = hotAfternoon(bestWindow) ? 'Ride <span class="gl-time">early morning</span> \u2014 afternoon is too hot' : 'Ride ' + span(bestWindow);
+  } else if (bestWindow.score >= 20) {
+    windowText = hotAfternoon(bestWindow) ? 'Ride <span class="gl-time">early morning</span> if possible' : 'Best window ' + span(bestWindow);
   } else {
     windowText = fl >= 85 ? 'Ride <span class="gl-time">early morning</span> or skip today' : 'No good window today';
+    if (fl < 85) timeLead = false;
   }
 
   // Heat callouts
@@ -3505,6 +3424,8 @@ function renderGlanceable(current, hourly, score) {
 
   if (score < 20) {
     el.innerHTML = 'Consider a rest day or ride indoors.' + heatWarning + stormWarning + aqiWarning;
+  } else if (!timeLead) {
+    el.innerHTML = windowText + ' \u00b7 <span class="gl-kit">' + cap1(kit) + '</span>' + windText + heatWarning + stormWarning + aqiWarning;
   } else if (score < 35) {
     el.innerHTML = windowText + ' if you must \u2014 ' + kit + heatWarning + stormWarning + aqiWarning;
   } else {
@@ -4556,6 +4477,7 @@ function renderWeekForecast(daily) {
     let bestWindowStart = null;
     let hourRuns = [];          // { i, hour, input, r } per scored hour — for the verdict band
     let verdict = null, precipNote = '';
+    let rideWin = null;
 
     if (hourly?.time) {
       const dayStr = t;
@@ -4579,19 +4501,14 @@ function renderWeekForecast(daily) {
         hourScores.push(Math.max(0, Math.min(100, 100 + r.delta + daylightPenalty(hour, sunriseH, sunsetH))));
       });
       
-      // Find best 3-hour window and its position
-      let bestWindowScore = 0;
-      bestWindowStart = 0; // assign the hoisted outer var
-      if (hourScores.length >= 3) {
-        for (let i = 0; i <= hourScores.length - 3; i++) {
-          const avg = (hourScores[i] + hourScores[i+1] + hourScores[i+2]) / 3;
-          if (avg > bestWindowScore) { bestWindowScore = avg; bestWindowStart = i; }
-        }
-        score = Math.round(bestWindowScore);
-      } else if (hourScores.length > 0) {
-        score = Math.round(Math.max(...hourScores));
-        bestWindowStart = hourScores.indexOf(Math.max(...hourScores));
-      }
+      // Best window as long as the ride (src/lib/window.js) — the same one the
+      // hero, day sheet and share text use. Today starts from the next hour;
+      // after dark it falls back to the day that was.
+      const winOpts = { date: dayStr, sunrise: daily.sunrise?.[i], sunset: daily.sunset?.[i], mins: rideMins() };
+      rideWin = bestRideWindow(hourly, { ...winOpts, fromHour: i === 0 ? locationNow().hour + 1 : 0 })
+        || (i === 0 ? bestRideWindow(hourly, winOpts) : null);
+      bestWindowStart = rideWin ? Math.max(0, hourRuns.findIndex(w => w.i === rideWin.startIdx)) : 0;
+      score = rideWin ? rideWin.score : 0;
       
       // Hazard penalties — dangerous conditions anywhere in the day
       let hasStorms = false, hasExtremeHeat = false, hasSnow = false;
@@ -4612,7 +4529,7 @@ function renderWeekForecast(daily) {
 
       // ── VERDICT BAND for the best window: what it costs (cats) and what's
       // dangerous in it (hazards). Ice counts wet roads from earlier that day.
-      const win = hourRuns.slice(bestWindowStart, bestWindowStart + Math.min(3, hourRuns.length));
+      const win = rideWin ? hourRuns.filter(w => rideWin.idx.includes(w.i)) : [];
       if (win.length) {
         const startIdx = win[0].i, endIdx = win[win.length - 1].i;
         const dayIdx = hourly.time.map((ht, hi) => ht.startsWith(dayStr) ? hi : -1).filter(hi => hi >= 0);
@@ -4669,7 +4586,7 @@ function renderWeekForecast(daily) {
     const sunrise = sunriseRaw ? new Date(sunriseRaw).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : null;
     score = Math.max(0, Math.min(100, score));
     return { t, wmo, code, maxT, minT, maxFL, minFL, score, sunset, sunrise, timingHint: typeof timingHint !== 'undefined' ? timingHint : null,
-      verdict: verdict || bandVerdict({ score }), precipNote };
+      verdict: verdict || bandVerdict({ score }), precipNote, window: rideWin };
   });
   const bestScore = Math.max(...days.slice(1).map(d => d.score));
   appState.forecastDays = days;
