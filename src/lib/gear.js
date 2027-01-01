@@ -2,6 +2,15 @@
 import { WMO_SHORT, SNOW_CODES } from './weather-codes.js';
 import { toDisplay, toWindDisplay, unitLabel } from './units.js';
 
+// "41°F, feels 36°F": the air temperature the ride table shows, then the
+// feels-like the kit is chosen on. One number when they round the same.
+export function airFeels(air, feels, tempUnit) {
+  const deg = t => `${toDisplay(t, tempUnit)}${unitLabel(tempUnit)}`;
+  if (feels == null) return air == null ? '' : deg(air);
+  if (air == null || toDisplay(air, tempUnit) === toDisplay(feels, tempUnit)) return deg(feels);
+  return `${deg(air)}, feels ${deg(feels)}`;
+}
+
 export function buildGearList(current, hourly, rideType, duration, bikeType, intensity, tempUnit) {
   if (rideType === 'stationary' || bikeType === 'stationary') return buildIndoorGearList(duration);
 
@@ -37,14 +46,16 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   const coldComing  = minFL4h < fl - 8;
 
   // BASE LAYER — uses intensity-adjusted effective temp
-  const intensityNote = intensity === 'hard' ? ' (adjusted for hard effort heat)'
-                      : intensity === 'easy' ? ' (adjusted for easy pace)'
-                      : '';
-  if (isSnowing || flEff < 32)    gear.push({ icon:'🧥', cat:'Clothing', name:'Thermal bib tights + long sleeve base layer', reason:`Freezing at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}${intensityNote} — full thermal coverage essential` });
-  else if (flEff < 45)            gear.push({ icon:'🧥', cat:'Clothing', name:'Bib tights + thermal jersey', reason:`Cold at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}${intensityNote} — keep legs and core warm` });
-  else if (flEff < 58)            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + thermal jersey', reason:`Cool at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}${intensityNote} — light warmth on the bike` });
-  else if (flEff < 75)            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + short sleeve jersey', reason:`Perfect temp at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}${intensityNote}` });
-  else                            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + lightweight jersey', reason:`Warm at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}${intensityNote} — go light and breathe` });
+  // The kit is picked on feels-like shifted for effort, so say which effort.
+  const forEffort = intensity === 'hard' ? ' for a hard effort'
+                  : intensity === 'easy' ? ' for an easy pace'
+                  : '';
+  const temps = airFeels(current.temperature_2m, fl, tempUnit);
+  if (isSnowing || flEff < 32)    gear.push({ icon:'🧥', cat:'Clothing', name:'Thermal bib tights + long sleeve base layer', reason:`${flEff < 32 ? 'Freezing' : 'Snow'}${forEffort}: ${temps} — full thermal coverage essential` });
+  else if (flEff < 45)            gear.push({ icon:'🧥', cat:'Clothing', name:'Bib tights + thermal jersey', reason:`Cold${forEffort}: ${temps} — keep legs and core warm` });
+  else if (flEff < 58)            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + thermal jersey', reason:`Cool${forEffort}: ${temps} — light warmth on the bike` });
+  else if (flEff < 75)            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + short sleeve jersey', reason:`Perfect temp${forEffort}: ${temps}` });
+  else                            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + lightweight jersey', reason:`Warm${forEffort}: ${temps} — go light and breathe` });
 
   // MID / WIND LAYER — also intensity-adjusted
   if (flEff < 45 || (wind > 18 && flEff < 65))
@@ -54,7 +65,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   // warm up from effort the way core/legs do — a hard-effort offset would mask
   // genuinely cool conditions and silently skip the glove recommendation)
   if (fl < 32 || isSnowing)         gear.push({ icon:'🧤', cat:'Clothing', name:'Insulated full-finger gloves', reason:'Below freezing — bare hands lose grip and dexterity fast' });
-  else if (fl < 52 || gusts > 22)   gear.push({ icon:'🧤', cat:'Clothing', name:'Light cycling gloves', reason: fl < 52 ? `${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)} feels like — fingers will numb without protection` : `Gusts to ${toWindDisplay(gusts, tempUnit)} adds wind chill to hands` });
+  else if (fl < 52 || gusts > 22)   gear.push({ icon:'🧤', cat:'Clothing', name:'Light cycling gloves', reason: fl < 52 ? `Hands don't warm up with effort — fingers numb below ${toDisplay(52, tempUnit)}${unitLabel(tempUnit)} feels-like` : `Gusts to ${toWindDisplay(gusts, tempUnit)} adds wind chill to hands` });
 
   // NECK / EARS
   if (flEff < 45)               gear.push({ icon:'🧣', cat:'Clothing', name:'Neck gaiter + ear covers', reason:'Seals the cold gap between collar and helmet' });
@@ -90,12 +101,12 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
 
   // BOTTLES
   if (duration === 'short') {
-    gear.push({ icon:'💧', cat:'Hydration & fuel', name:'1 water bottle', reason:'One bottle is plenty' + (isHot ? ` — sip every 10 min at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}` : ' for a short ride') });
+    gear.push({ icon:'💧', cat:'Hydration & fuel', name:'1 water bottle', reason:'One bottle is plenty' + (isHot ? ` — sip every 10 min at ${temps}` : ' for a short ride') });
   } else if (isHot || isLong) {
-    gear.push({ icon:'💧', cat:'Hydration & fuel', name:'2 water bottles + electrolyte tabs', reason: isHot ? `High sweat rate at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)} — salts prevent cramps` : 'Long ride — two bottles minimum, electrolytes prevent bonking' });
+    gear.push({ icon:'💧', cat:'Hydration & fuel', name:'2 water bottles + electrolyte tabs', reason: isHot ? `High sweat rate at ${temps} — salts prevent cramps` : 'Long ride — two bottles minimum, electrolytes prevent bonking' });
     if (isLong) gear.push({ icon:'💧', cat:'Hydration & fuel', name:'Plan water refill points', reason:'Know where to top up on route — carry enough or plan refills' });
   } else {
-    gear.push({ icon:'💧', cat:'Hydration & fuel', name:'2 water bottles', reason:`Standard setup for this distance at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)}` });
+    gear.push({ icon:'💧', cat:'Hydration & fuel', name:'2 water bottles', reason:`Standard setup for this distance at ${temps}` });
   }
 
   // HYDRATION PACK/VEST for longer or hot off-road rides
@@ -117,7 +128,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
 
   // ELECTROLYTES for heat or humidity
   if ((isHot || (humid > 75 && fl >= 45)) && duration !== 'short') {
-    gear.push({ icon:'🧂', cat:'Hydration & fuel', name:'Electrolyte capsules in pocket', reason: isHot ? `Carry salt caps — heavy sweating at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)} depletes sodium fast` : 'High humidity = high sweat rate even when it feels cool' });
+    gear.push({ icon:'🧂', cat:'Hydration & fuel', name:'Electrolyte capsules in pocket', reason: isHot ? `Carry salt caps — heavy sweating at ${temps} depletes sodium fast` : 'High humidity = high sweat rate even when it feels cool' });
   }
   // NUTRITION
   if (duration === 'medium')   gear.push({ icon:'⚡', cat:'Hydration & fuel', name:'1–2 energy gels or bars', reason:'Fuel at 45–60 min to avoid the bonk' });
