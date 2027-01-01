@@ -18,7 +18,8 @@ import { parseBackup, mergeRides } from './lib/backup.js';
 import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
 import { buildGearList, alignGearWithFuel } from './lib/gear.js';
-import { bestRideWindow } from './lib/window.js';
+import { bestRideWindow, rideStarts } from './lib/window.js';
+import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey } from './lib/plan.js';
 import html2canvas from 'html2canvas-pro';
 
 // Build id baked in at build time (Vite `define`); 'dev' in un-built contexts.
@@ -183,6 +184,7 @@ function init() {
   setupBackButton();
   setupSaveButton();
   setupGearTab();
+  setupRidePlan();
   setupDarkMode();
   setupTempUnit();
   setupProfiles();
@@ -1345,11 +1347,16 @@ function renderPrepSummary() {
 // Called from renderAll and whenever ride type / duration changes
 function renderGear() {
   if (!appState.weather) return;
-  const current = appState.weather.current;
-  const hourly  = appState.weather.hourly;
+  // With a ride plan, kit, water and fuel are for the ride's start and the hours
+  // after it, not for right now (src/lib/plan.js). Indoor rides have no plan.
+  const indoor = appState.rideType === 'stationary' || appState.bikeType === 'stationary';
+  const plan = indoor ? null : computePlan();
+  const onPlan = !!plan?.w;
+  const current = onPlan ? conditionsAt(appState.weather.hourly, plan.w.startIdx) : appState.weather.current;
+  const hourly  = onPlan ? hourlyFrom(appState.weather.hourly, plan.w.startIdx) : appState.weather.hourly;
   const durationMins = appState.distanceMi
     ? estimateDuration(appState.distanceMi, appState.rideType)
-    : null;
+    : onPlan ? plan.w.mins : null;
   const duration = getDurationBucket(durationMins);
   const fuelPlan = appState.distanceMi
     ? buildFuelingPlan(current, appState.distanceMi, appState.rideType, appState.weightKg, appState.intensity, appState.bikeType, appState.elevationM)
@@ -1380,9 +1387,10 @@ function renderGear() {
     </div>
   `).join('');
 
-  renderFueling();
-  renderNutrition();
-  renderProfileContext();
+  renderRidePlan(plan, items);
+  renderFueling(current);
+  renderNutrition(current);
+  renderProfileContext(onPlan);
   // Auto-open fueling + recovery sections when distance is set
   // Update section headers with item counts
   setTimeout(() => {
@@ -1394,6 +1402,195 @@ function renderGear() {
     if (gearS && gearN) gearS.innerHTML = `🎽 What to wear <span class="section-count">${gearN}</span>`;
     if (fuelS && fuelN) fuelS.innerHTML = `💧 Hydration &amp; fueling <span class="section-count">${fuelN}</span>`;
   }, 50);
+}
+
+// ─── RIDE PLAN ────────────────────────────────────────────────
+// Prep plans the hours you'll actually be out (src/lib/plan.js). Pick a day and
+// a start, or take the best window; the kit, water and fuel above follow the
+// ride's start. One plan at a time: the rider's pick is kept until its start
+// hour passes, and then it's today's best window again.
+const PLAN_KEY = 'ridecheck_plan', PACK_KEY = 'ridecheck_pack';
+let setupEditorOpen = false;
+function savedPlan() { try { return JSON.parse(localStorage.getItem(PLAN_KEY) || 'null'); } catch { return null; } }
+function setPlan(date, startHour = null) { localStorage.setItem(PLAN_KEY, JSON.stringify({ date, startHour })); }
+
+function computePlan() {
+  const W = appState.weather;
+  if (!W?.hourly?.time?.length || !W.daily?.time?.length) return null;
+  const H = W.hourly, D = W.daily, ln = locationNow();
+  const saved = savedPlan();
+  const p = resolvePlan(saved, { today: ln.date, nowHour: ln.hour });
+  if (saved && !p.picked) localStorage.removeItem(PLAN_KEY);   // lapsed
+  const mins = rideMins();
+  const opts = date => { const di = D.time.indexOf(date); return { date, sunrise: D.sunrise?.[di], sunset: D.sunset?.[di], mins, fromHour: date === ln.date ? ln.hour + 1 : 0 }; };
+  let date = D.time.includes(p.date) ? p.date : D.time[0];
+  let best = bestRideWindow(H, opts(date));
+  if (!best && !p.picked && D.time[1]) { date = D.time[1]; best = bestRideWindow(H, opts(date)); }   // today's daylight is gone: plan tomorrow
+  const di = D.time.indexOf(date);
+  if (!best) return { date, di, picked: p.picked, none: true };
+  const starts = best.fits ? rideStarts(H, opts(date)) : [];
+  const w = (p.startHour != null && starts.find(s => s.startHour === p.startHour)) || best;
+  return { date, di, picked: p.picked, w, best, starts, mins, sunset: D.sunset?.[di],
+    rows: planRows(H, w), verdict: planVerdict(H, w), wet: wetAround(H, w) };
+}
+
+const fmtClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtHourOnly = t => new Date(t).toLocaleTimeString([], { hour: 'numeric' });
+const clockH = t => +t.slice(11, 13) + +t.slice(14, 16) / 60;
+const hrsMins = m => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m} min`;
+function planDayLabel(date, long = false) {
+  const D = appState.weather?.daily?.time || [];
+  if (date === D[0]) return 'Today';
+  if (date === D[1]) return 'Tomorrow';
+  return new Date(date + 'T12:00:00').toLocaleDateString([], long ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'short' });
+}
+const WET_WORD = { drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storms: 'Storms' };
+const BIKE_LABEL = { road: 'Road', gravel: 'Gravel', mtb: 'MTB', commuter: 'Commuter', ebike: 'E-bike' };
+function getPack(key) {
+  try { const p = JSON.parse(localStorage.getItem(PACK_KEY) || 'null'); return p?.key === key ? (p.done || {}) : {}; } catch { return {}; }
+}
+
+function renderRidePlan(plan, items) {
+  const el = $('ridePlan');
+  const editor = $('setupEditor');
+  const hasDist = !!appState.distanceMi;
+  if (editor) editor.style.display = (!plan || setupEditorOpen || !hasDist) ? '' : 'none';
+  const gearSec = $('sectionGear');
+  if (gearSec) gearSec.style.display = plan?.w ? 'none' : '';   // the pack list below replaces it
+  if (!el) return;
+  if (!plan) { el.innerHTML = ''; return; }
+  if (plan.w && !renderRidePlan._fuelOpened && $('sectionFueling')) { $('sectionFueling').open = true; renderRidePlan._fuelOpened = true; }
+
+  const D = appState.weather.daily;
+  const chip = (on, attrs, label, cls = '') => `<button class="rp-chip${cls}${on ? ' on' : ''}" ${attrs}>${label}</button>`;
+  const dayChips = D.time.slice(0, 7).map(t => chip(t === plan.date, `data-plan-date="${t}" aria-pressed="${t === plan.date}"`, escHtml(planDayLabel(t)))).join('');
+  const setupTxt = `${BIKE_LABEL[appState.bikeType] || cap1(appState.rideType || 'road')} · ${rideDistLabel()}${hasDist ? '' : ' assumed'} · ${cap1(appState.intensity || 'moderate')}`;
+  const setupRow = `<div class="rp-setup"><span>🚲 ${escHtml(setupTxt)}</span>${hasDist
+    ? `<button class="rp-link" id="rpEdit" aria-expanded="${setupEditorOpen}">${setupEditorOpen ? 'Done' : 'Edit'}</button>`
+    : '<span style="font-size:.76rem;color:var(--text-muted)">Set your distance below</span>'}</div>`;
+
+  if (plan.none) {
+    el.innerHTML = `<div class="rp-card"><div class="rp-eyebrow">Your ride</div><div class="rp-chips">${dayChips}</div>
+      <div class="rp-meta" style="font-size:.86rem;color:var(--text)">No daylight left ${plan.date === D.time[0] ? 'today' : 'that day'} for ${escHtml(rideDistLabel())}. Pick another day.</div>${setupRow}</div>`;
+    return;
+  }
+
+  const { w, rows } = plan, v = plan.verdict;
+  const isBest = w.start === plan.best.start;
+  const spare = plan.sunset ? Math.round((clockH(plan.sunset) - clockH(w.finish)) * 60) : null;
+  const startChips = plan.starts.length > 1
+    ? `<div class="rp-chips" aria-label="Start time">${plan.starts.map(s => chip(s.startHour === w.startHour, `data-plan-start="${s.startHour}" aria-pressed="${s.startHour === w.startHour}"`, fmtHourOnly(s.start) + (s.start === plan.best.start ? ' ★' : ''), ' sm')).join('')}</div>`
+    : '';
+  const header = `<div class="rp-card">
+      <div class="rp-eyebrow">Your ride</div>
+      <div class="rp-chips" aria-label="Day">${dayChips}</div>
+      <div class="rp-when">${fmtClock(w.start)} – ${fmtClock(w.finish)}${isBest ? '<span class="rp-pill">Best window</span>' : ''}</div>
+      <div class="rp-meta">${escHtml(planDayLabel(plan.date, true))} · ${hrsMins(w.mins)}${w.fits && spare != null ? ` · off the road ${hrsMins(spare)} before sunset (${fmtClock(plan.sunset)})` : ''}</div>
+      ${startChips}
+      ${w.fits ? '' : `<div class="rp-warn">🔦 Not enough daylight for ${escHtml(rideDistLabel())}. This is the longest ride that finishes before dark (sunset ${fmtClock(plan.sunset)}): shorten it or bring lights.</div>`}
+      ${setupRow}
+    </div>`;
+
+  const vColor = v.caution ? 'var(--band-caution)' : bandColor(v.sev);
+  const suffix = v.cause ? (v.sev === 'rideable' ? v.cause : cap1(v.cause)) : '';
+  const verdictCard = v.caution
+    ? `<div class="rp-card" style="padding-left:20px">
+        <div aria-hidden="true" style="position:absolute;top:0;bottom:0;left:0;width:6px;background:repeating-linear-gradient(135deg,var(--hazard-yellow) 0 7px,#111 7px 14px)"></div>
+        <div class="rp-eyebrow" style="display:flex;align-items:center;gap:6px;color:var(--band-caution)">${HAZARD_ICON} Ride with caution</div>
+        <div class="rp-big" style="color:var(--band-caution)">${escHtml(cap1(v.caution.label))}</div>
+        <div style="font-size:.84rem;color:var(--text);margin-top:5px;line-height:1.4">${escHtml(hazardWhy(v.caution, hazardFmt()))}</div>
+        <div style="font-size:.8rem;color:var(--text-muted);margin-top:5px">Otherwise: <b style="color:${bandColor(v.sev)}">${escHtml(otherwiseText(v))}</b></div>
+      </div>`
+    : `<div class="rp-card" style="border-left:4px solid ${vColor}">
+        <div class="rp-eyebrow">For your ride</div>
+        <div class="rp-big" style="color:${vColor}">${escHtml(v.label)}</div>
+        ${suffix ? `<div class="rp-suffix">${escHtml(suffix)}</div>` : ''}
+      </div>`;
+
+  const windUnit = appState.tempUnit === 'C' ? 'km/h' : 'mph';
+  const wn = mph => Math.round(appState.tempUnit === 'C' ? mph * 1.60934 : mph);
+  const rowHtml = rows.map((r, k) => `<tr>
+      <td class="rp-t">${fmtHourOnly(r.t)}${k === rows.length - 1 ? ' 🏁' : ''}</td>
+      <td class="rp-ic">${weatherSvg(r.code, 18)}</td>
+      <td>${toDisplay(r.air)}°</td><td>${toDisplay(r.bike)}°</td>
+      <td>${wn(r.wind)} ${windDir(r.dir)?.label || ''}${r.gust > 25 ? ` <span class="rp-gust">g${wn(r.gust)}</span>` : ''}</td>
+      <td>${r.pop ?? 0}%</td></tr>`).join('');
+  const notes = [];
+  const wb = plan.wet.before, wa = plan.wet.after;
+  if (wb) notes.push(['💧', wb.justBefore
+    ? `${WET_WORD[wb.kind]} until ${fmtClock(wb.until)}, right up to your start. Expect wet roads and spray.`
+    : `${WET_WORD[wb.kind]} ${fmtClock(wb.from)}–${fmtClock(wb.until)}, over before you start. Roads may still be damp.`]);
+  if (wa) notes.push(['🌧️', `${WET_WORD[wa.kind]} from ${fmtClock(wa.from)}, after you finish.`]);
+  const ws = windStrategy(rows[0].wind, rows[0].dir);
+  notes.push(['🧭', ws.text + (windSwings(rows) ? '. The wind swings round during the ride.' : '')]);
+  const hoursCard = `<div class="rp-card">
+      <div class="rp-sec">During your ride <span>start to finish</span></div>
+      <table class="rp-table"><tr><th></th><th></th><th>Air</th><th>On bike</th><th>Wind ${windUnit}</th><th>Rain</th></tr>${rowHtml}</table>
+      ${notes.map(([i, t]) => `<div class="rp-note"><i>${i}</i><span>${escHtml(t)}</span></div>`).join('')}
+    </div>`;
+
+  // Pack list: the kit engine's list for the ride's start, tick as you pack.
+  const key = packKey(w), done = getPack(key);
+  const lay = layering(rows);
+  const dT = f => appState.tempUnit === 'C' ? Math.round(f * 5 / 9) : f;
+  const range = `${toDisplay(lay.f0)}° → ${toDisplay(lay.f1)}°`;
+  const vest = items.some(g => /vest|gilet/i.test(g.name));
+  const layHtml = lay.kind === 'shed' ? `<b>Layer to shed · </b>Warms ${dT(lay.delta)}° on the bike by the finish (${range}). Start in ${vest ? 'the vest' : 'a layer you can pocket'} and take it off when you warm up.`
+    : lay.kind === 'add' ? `<b>Layer to carry · </b>Cools ${dT(lay.delta)}° on the bike by the finish (${range}). Carry an extra layer.`
+    : `Steady on the bike: ${range}. Dress for the start.`;
+  const groups = [];
+  items.forEach(g => { let grp = groups.find(x => x.cat === g.cat); if (!grp) groups.push(grp = { cat: g.cat, list: [] }); grp.list.push(g); });
+  const nDone = items.filter(g => done[g.name]).length;
+  const packCard = `<div class="rp-card">
+      <div class="rp-sec">Pack list <span>${nDone} of ${items.length} packed</span></div>
+      <div class="rp-prog"><div style="width:${items.length ? Math.round(100 * nDone / items.length) : 0}%"></div></div>
+      <div class="rp-layer">${layHtml}</div>
+      ${plan.date === D.time[1] ? '<div class="rp-tonight">🌙 Lay it out tonight and tick it off as you pack.</div>' : ''}
+      ${groups.map(grp => `<div class="rp-grp">${escHtml(grp.cat)}</div>` + grp.list.map(g => `<button class="rp-item${done[g.name] ? ' done' : ''}" data-pack="${escHtml(g.name)}" aria-pressed="${!!done[g.name]}">
+          <span class="rp-box">✓</span><span><span class="rp-nm">${escHtml(g.name)}</span><span class="rp-why">${escHtml(g.reason)}</span></span></button>`).join('')).join('')}
+    </div>`;
+
+  el.innerHTML = header + verdictCard + hoursCard + packCard;
+  // Keep the picked day / start chip in view in its scrolling row.
+  el.querySelectorAll('.rp-chips').forEach(row => {
+    const on = row.querySelector('.rp-chip.on');
+    if (on && (on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth || on.offsetLeft < row.scrollLeft)) row.scrollLeft = on.offsetLeft - 24;
+  });
+}
+
+function refreshPlan(hero = true) {
+  if (!appState.weather) return;
+  renderGear();
+  if (hero) { const W = appState.weather; renderGlanceable(W.current, W.hourly, calcConfidence(W.current, W.hourly).score); }
+}
+
+function setupRidePlan() {
+  $('tabGear')?.addEventListener('click', e => {
+    const day = e.target.closest('[data-plan-date]');
+    if (day) { setPlan(day.dataset.planDate, null); return refreshPlan(); }
+    const st = e.target.closest('[data-plan-start]');
+    if (st) { const p = computePlan(); if (p) setPlan(p.date, +st.dataset.planStart); return refreshPlan(); }
+    if (e.target.closest('#rpEdit')) { setupEditorOpen = !setupEditorOpen; return refreshPlan(false); }
+    const it = e.target.closest('[data-pack]');
+    if (it) {
+      const p = computePlan(); if (!p?.w) return;
+      const key = packKey(p.w), done = getPack(key);
+      done[it.dataset.pack] = !done[it.dataset.pack];
+      localStorage.setItem(PACK_KEY, JSON.stringify({ key, done }));
+      if (navigator.vibrate) navigator.vibrate(8);
+      return refreshPlan(false);
+    }
+  });
+  // "Plan it ›" on the hero, "Plan this ride" on a day sheet, "Your ride …" on the hero.
+  document.addEventListener('click', e => {
+    const go = e.target.closest('[data-plan-go]');
+    if (!go) return;
+    e.preventDefault();
+    if (go.dataset.planGo !== 'keep') setPlan(go.dataset.planGo, null);
+    if (!$('forecastDayOverlay')?.classList.contains('hidden')) closeForecastDayDetail();
+    document.querySelector('.nav-item[data-tab="tabGear"]')?.click();
+    refreshPlan();
+  });
 }
 
 // ─── FUELING & NUTRITION ENGINE ──────────────────────────────
@@ -1433,7 +1630,7 @@ function wireFoodPickChips(container) {
   });
 }
 
-function renderFueling() {
+function renderFueling(cond) {
   const el = $('fuelingResult');
   if (!el) return;
   if (!appState.weather || !appState.distanceMi) {
@@ -1441,7 +1638,7 @@ function renderFueling() {
     return;
   }
 
-  const current = appState.weather.current;
+  const current = cond || appState.weather.current;
   const plan    = buildFuelingPlan(current, appState.distanceMi, appState.rideType, appState.weightKg, appState.intensity, appState.bikeType, appState.elevationM);
   if (!plan) return;
 
@@ -1495,12 +1692,12 @@ function renderFueling() {
 
 // ── POST-RIDE NUTRITION ───────────────────────────────────────
 
-function renderNutrition() {
+function renderNutrition(cond) {
   const el = $('nutritionResult');
   if (!el) return;
   if (!appState.weather) { el.innerHTML = '<div class="empty-state">Search a location to see recovery plan.</div>'; return; }
 
-  const current = appState.weather.current;
+  const current = cond || appState.weather.current;
   const plan    = buildNutritionPlan(current, appState.distanceMi, appState.rideType, appState.weightKg, appState.intensity, appState.bikeType, appState.elevationM);
 
   el.innerHTML = `
@@ -2374,7 +2571,7 @@ function renderLogStats() {
 }
 
 // ─── PROFILE CONTEXT BANNER ──────────────────────────────────
-function renderProfileContext() {
+function renderProfileContext(onPlan = false) {
   // Find or create the context element inside the Prep tab
   let el = $('profileContext');
   if (!el) {
@@ -2385,7 +2582,8 @@ function renderProfileContext() {
     if (firstSection) firstSection.parentNode.insertBefore(el, firstSection);
   }
 
-  if (!appState.activeProfile || !appState.weather) {
+  // The ride plan already shows the setup and the ride's conditions.
+  if (onPlan || !appState.activeProfile || !appState.weather) {
     el.innerHTML = '';
     el.style.display = 'none';
     return;
@@ -3268,9 +3466,11 @@ function openForecastDayDetail(dayIndex) {
         <div class="forecast-detail-window-label">${escHtml(qual)}</div>
         <div class="forecast-detail-window-time">${fmt(best.start)} – ${fmt(best.finish)}</div>
         <div class="forecast-detail-window-meta">${fl}${unitLabel()} · ${windStr} · ${(WMO_CODES[inp.code] || {}).icon || ''}</div>
+        ${appState.rideType === 'stationary' || appState.bikeType === 'stationary' ? '' : `<button class="rp-plan-btn" data-plan-go="${d.t}">Plan this ride</button>`}
       </div>`;
   } else {
-    bestWindowHtml = `<div class="forecast-detail-window forecast-detail-no-window">No great riding window — tough conditions all day</div>`;
+    bestWindowHtml = `<div class="forecast-detail-window forecast-detail-no-window">No great riding window — tough conditions all day</div>`
+      + (best && !(appState.rideType === 'stationary' || appState.bikeType === 'stationary') ? `<button class="rp-plan-btn" data-plan-go="${d.t}">Plan this ride anyway</button>` : '');
   }
 
   // Hourly breakdown for the day
@@ -3422,14 +3622,32 @@ function renderGlanceable(current, hourly, score) {
   // Wind callout
   const windText = wind > 12 ? ' \u00b7 ' + Math.round(wind) + ' mph wind' : '';
 
+  // A ride the rider picked in Prep takes this line until it starts.
+  const indoor = appState.rideType === 'stationary' || appState.bikeType === 'stationary';
+  const plan = indoor ? null : computePlan();
+  if (plan?.picked && plan.w) {
+    const pv = plan.verdict;
+    const pc = pv.caution ? 'var(--band-caution)' : bandColor(pv.sev);
+    const pt = pv.caution ? `Ride with caution: ${pv.caution.label}` : verdictText(pv);
+    el.innerHTML = '<button class="gl-plan-line" data-plan-go="keep">\u{1F4CC} Your ride <span class="gl-time">' + escHtml(planDayLabel(plan.date)) + ' ' + fmt(plan.w.start) + ' \u2013 ' + fmt(plan.w.finish) + '</span> \u00b7 <b style="color:' + pc + '">' + escHtml(pt) + '</b> <span class="gl-plan">\u203a</span></button>' + heatWarning + stormWarning + aqiWarning;
+    return;
+  }
+  const planLink = !indoor && timeLead && bestWindow?.fits ? ' <button class="gl-plan" data-plan-go="' + locationNow().date + '">Plan it \u203a</button>' : '';
+  // After dark the low score is the dark, not the weather: point at tomorrow instead of "rest day".
+  const tomorrow = appState.weather?.daily?.time?.[1];
+  if (!bestWindow && !indoor && tomorrow && hourly?.time?.length) {
+    el.innerHTML = 'No daylight left to ride today \u00b7 <button class="gl-plan" data-plan-go="' + tomorrow + '">Plan tomorrow \u203a</button>' + heatWarning + stormWarning + aqiWarning;
+    return;
+  }
+
   if (score < 20) {
     el.innerHTML = 'Consider a rest day or ride indoors.' + heatWarning + stormWarning + aqiWarning;
   } else if (!timeLead) {
     el.innerHTML = windowText + ' \u00b7 <span class="gl-kit">' + cap1(kit) + '</span>' + windText + heatWarning + stormWarning + aqiWarning;
   } else if (score < 35) {
-    el.innerHTML = windowText + ' if you must \u2014 ' + kit + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = windowText + ' if you must \u2014 ' + kit + planLink + heatWarning + stormWarning + aqiWarning;
   } else {
-    el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + planLink + heatWarning + stormWarning + aqiWarning;
   }
 }
 

@@ -28,15 +28,11 @@ export function addMinutes(t, mins) {
   return `${t.slice(0, 11)}${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 }
 
-// Returns null when no daylight hour is left to start in. When the ride is longer
-// than the daylight left, returns the best window that does fit, with fits: false
-// and its (shorter) length in `mins`.
-export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour = 0, marginMin = 15 } = {}) {
-  if (!hourly?.time?.length || !date || !(mins > 0)) return null;
+// The day's rideable hours (daylight only), each scored, plus the sun limits.
+function dayHours(hourly, { date, sunrise, sunset, marginMin = 15 }) {
   const sr = sunrise ? hourOf(sunrise) : 6;
   const ssH = sunset ? hourOf(sunset) : 20;
   const latestFinish = (sunset ? hourF(sunset) : 20) - marginMin / 60;
-
   const day = [];
   hourly.time.forEach((t, i) => {
     if (!t.startsWith(date)) return;
@@ -45,18 +41,55 @@ export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour =
     if (dusk === null) return;
     day.push({ i, h, t, s: clamp(100 + scoreHour(hourInputs(hourly, i)).delta + dusk) });
   });
+  return { day, latestFinish };
+}
+
+// Score a ride of `len` minutes starting at day[k]; null if the hours aren't contiguous daylight.
+function evalAt(day, k, len) {
+  const n = Math.ceil(len / 60);
+  if (k < 0 || k + n > day.length || day[k + n - 1].h - day[k].h !== n - 1) return null;
+  const hours = day.slice(k, k + n).map((d, j) => ({ ...d, m: Math.min(60, len - 60 * j) }));
+  return { hours, score: hours.reduce((a, d) => a + d.s * d.m, 0) / len };
+}
+
+function shape(best, len, fits) {
+  const start = best.hours[0].t;
+  return {
+    fits, mins: len, score: Math.round(best.score),
+    start, finish: addMinutes(start, len), startHour: best.hours[0].h,
+    startIdx: best.hours[0].i, idx: best.hours.map(d => d.i), hours: best.hours,
+  };
+}
+
+// Every start hour the ride fits (daylight all the way, off the road 15 min
+// before sunset), with its score — the choices a rider can pick from.
+export function rideStarts(hourly, { date, sunrise, sunset, mins, fromHour = 0, marginMin = 15 } = {}) {
+  if (!hourly?.time?.length || !date || !(mins > 0)) return [];
+  const { day, latestFinish } = dayHours(hourly, { date, sunrise, sunset, marginMin });
+  const out = [];
+  day.forEach((d, k) => {
+    if (d.h < fromHour || d.h + mins / 60 > latestFinish) return;
+    const w = evalAt(day, k, mins);
+    if (w) out.push(shape(w, mins, true));
+  });
+  return out;
+}
+
+// Returns null when no daylight hour is left to start in. When the ride is longer
+// than the daylight left, returns the best window that does fit, with fits: false
+// and its (shorter) length in `mins`.
+export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour = 0, marginMin = 15 } = {}) {
+  if (!hourly?.time?.length || !date || !(mins > 0)) return null;
+  const { day, latestFinish } = dayHours(hourly, { date, sunrise, sunset, marginMin });
   const firstStart = day.findIndex(d => d.h >= fromHour);
   if (firstStart < 0) return null;
 
   const search = (len, mustFinish) => {
-    const n = Math.ceil(len / 60);
     let best = null;
-    for (let k = firstStart; k + n <= day.length; k++) {
-      if (day[k + n - 1].h - day[k].h !== n - 1) continue;          // contiguous hours
+    for (let k = firstStart; k < day.length; k++) {
       if (mustFinish && day[k].h + len / 60 > latestFinish) continue;
-      const hours = day.slice(k, k + n).map((d, j) => ({ ...d, m: Math.min(60, len - 60 * j) }));
-      const score = hours.reduce((a, d) => a + d.s * d.m, 0) / len;
-      if (!best || score > best.score + 1e-9) best = { hours, score };
+      const w = evalAt(day, k, len);
+      if (w && (!best || w.score > best.score + 1e-9)) best = w;
     }
     return best;
   };
@@ -70,10 +103,5 @@ export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour =
     if (!best) return null;
     len = Math.min(len, best.hours.length * 60);
   }
-  const start = best.hours[0].t;
-  return {
-    fits, mins: len, score: Math.round(best.score),
-    start, finish: addMinutes(start, len), startHour: best.hours[0].h,
-    startIdx: best.hours[0].i, idx: best.hours.map(d => d.i), hours: best.hours,
-  };
+  return shape(best, len, fits);
 }
