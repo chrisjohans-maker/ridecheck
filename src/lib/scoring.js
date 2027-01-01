@@ -31,6 +31,24 @@ export function onBikeFeelsLike(airTemp, fl, wind = 0) {
   return { fl: Math.min(fl, bikeChill), chilled: bikeChill < fl - 3 };
 }
 
+// Cold-side comfort penalty: piecewise-linear through these anchors (on-bike
+// feels-like °F → points), replacing steps that made 37.9°F vs 38.1°F a
+// 10-point swing. Shape: it drops fast from 50 to 45°F — the point where you
+// go from arm warmers to full layers — so a day that needs full layers can't
+// read "Great" (45°F or colder tops out at 74 even clear, calm and dry). Once
+// you're in full kit it eases off, then steepens again below freezing.
+const COLD_CURVE = [[55, 0], [50, -10], [45, -28], [38, -32], [32, -38], [30, -40], [20, -50], [5, -65]];
+
+export function coldPenalty(feel) {
+  const c = COLD_CURVE;
+  if (feel >= c[0][0]) return 0;
+  for (let k = 1; k < c.length; k++) {
+    const [xHi, yHi] = c[k - 1], [xLo, yLo] = c[k];
+    if (feel >= xLo) return Math.round(yLo + (yHi - yLo) * (feel - xLo) / (xHi - xLo));
+  }
+  return c[c.length - 1][1];
+}
+
 // Score one hour. Returns the net delta vs a base of 100 (negative = worse,
 // +2 for clear sky) plus the human-readable factors behind it.
 //   airTemp  air temperature °F (drives on-bike chill, dew point, ice)
@@ -46,18 +64,19 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
 
   // ── TEMPERATURE (comfort, on-bike feels-like). Sweet spot 55–75°F per the
   // cycling temp guide. This is how cold it FEELS — ice is judged separately
-  // below, from the air temperature.
-  if (feel >= 55 && feel <= 75)      { /* sweet spot */ }
+  // below, from the air temperature. Cold side is a smooth curve (no cliffs);
+  // the pills still follow the guide's bands.
+  if (feel < 55)                     add(coldPenalty(feel));
   else if (feel > 75 && feel <= 80)  add(-3);
-  else if (feel >= 50 && feel < 55)  add(-3);
   else if (feel > 80 && feel <= 85)  add(-8,  'Warm — hydrate extra', 'warn');
-  else if (feel >= 45 && feel < 50)  add(-8,  'Cool — arm/leg warmers', 'warn');
   else if (feel > 85 && feel <= 90)  add(-16, 'Hot — ride early or late', 'bad');
-  else if (feel >= 38 && feel < 45)  add(-18, 'Cold — full layers needed', 'warn');
   else if (feel > 90 && feel <= 95)  add(-28, 'Very hot — heat risk', 'bad');
-  else if (feel >= 32 && feel < 38)  add(-28, 'Very cold — winter kit', 'bad');
   else if (feel > 95)                add(-45, 'Extreme heat — consider skipping', 'bad');
-  else if (feel < 32)                add(-40, 'Bitter cold — full winter kit', 'bad');
+
+  if (feel < 32)       factors.push({ text: 'Bitter cold — full winter kit', level: 'bad' });
+  else if (feel < 38)  factors.push({ text: 'Very cold — winter kit', level: 'bad' });
+  else if (feel < 45)  factors.push({ text: 'Cold — full layers needed', level: 'warn' });
+  else if (feel < 50)  factors.push({ text: 'Cool — arm/leg warmers', level: 'warn' });
 
   // ── ICE (air temperature, not wind chill — 40°F air can't freeze a road no
   // matter how cold it feels). Text only: at or below 32°F air the on-bike

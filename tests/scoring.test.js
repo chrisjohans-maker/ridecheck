@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { weatherPenalty, scoreHour, dewPointF, onBikeFeelsLike, hourInputs, daylightPenalty } from '../src/lib/scoring.js';
+import { weatherPenalty, scoreHour, dewPointF, onBikeFeelsLike, hourInputs, daylightPenalty, coldPenalty } from '../src/lib/scoring.js';
 
 describe('weatherPenalty — golden values', () => {
   it('perfect conditions deduct nothing', () => {
@@ -17,8 +17,9 @@ describe('weatherPenalty — golden values', () => {
   });
 
   it('a full winter storm case', () => {
-    // fl<32 -40, dew point ~27°F 0 (cold air can't be muggy), wind 20 -25, freezing precip -50 = -115
-    expect(weatherPenalty({ fl: 30, humid: 90, wind: 20, code: 66, pop: 0, uv: 0 })).toBe(-115);
+    // 30°F in 20 mph wind feels ~14°F on the bike: cold curve -56, dew point ~27°F 0
+    // (cold air can't be muggy), wind 20 -25, freezing precip -50 = -131
+    expect(weatherPenalty({ fl: 30, humid: 90, wind: 20, code: 66, pop: 0, uv: 0 })).toBe(-131);
   });
 });
 
@@ -77,7 +78,7 @@ describe('on-bike wind chill applies on every surface', () => {
     expect(r.fl).toBeCloseTo(36.4, 0);
     expect(r.chilled).toBe(false);
     const s = scoreHour({ airTemp: 45.1, fl: 39.2, wind: 8.8, code: 3 });
-    expect(s.delta).toBe(-31); // 32–38 bracket -28, overcast -3 — same as the neighbouring hours
+    expect(s.delta).toBe(coldPenalty(r.fl) - 3); // scored at ~36.4°F on the bike, overcast -3
     expect(s.factors.some(f => /on the bike/.test(f.text))).toBe(false);
   });
   it('is skipped at 60°F and above', () => {
@@ -130,5 +131,37 @@ describe('daylightPenalty', () => {
     expect(daylightPenalty(15, 7, 16)).toBe(-5);
     expect(daylightPenalty(16, 7, 16)).toBe(-15);
     expect(daylightPenalty(17, 7, 16)).toBe(null);
+  });
+});
+
+describe('cold-side curve', () => {
+  it('has no cliffs: a 0.2°F change never moves it more than 1 point', () => {
+    for (let t = 0; t <= 60; t += 0.2) {
+      expect(Math.abs(coldPenalty(t + 0.2) - coldPenalty(t))).toBeLessThanOrEqual(1);
+    }
+  });
+  it('gets steadily worse as it gets colder (never better)', () => {
+    for (let t = 0; t <= 60; t += 0.5) expect(coldPenalty(t)).toBeLessThanOrEqual(coldPenalty(t + 0.5));
+  });
+  it('is zero in the 55–75°F sweet spot', () => {
+    expect(coldPenalty(55)).toBe(0);
+    expect(weatherPenalty({ airTemp: 65, fl: 65, humid: 40, code: 1 })).toBe(0);
+  });
+  it('a day that needs full layers (45°F or colder on the bike) cannot read Great', () => {
+    // best possible other conditions: calm, dry, clear sky (+2). airTemp >= 60 isolates the curve.
+    for (let feel = 20; feel <= 45; feel += 0.5) {
+      expect(100 + weatherPenalty({ airTemp: 60, fl: feel, humid: 30, code: 0 })).toBeLessThan(75);
+    }
+    expect(100 + weatherPenalty({ airTemp: 60, fl: 48, humid: 30, code: 0 })).toBeGreaterThanOrEqual(75);
+  });
+  it('Dec 18 case: 41–43°F air that feels mid-30s on the bike reads Rideable, not Great', () => {
+    const score = 100 + weatherPenalty({ airTemp: 42, fl: 36, humid: 80, wind: 8, code: 3 });
+    expect(score).toBeGreaterThanOrEqual(55);
+    expect(score).toBeLessThan(75);
+  });
+  it('below freezing keeps getting worse instead of flattening at -40', () => {
+    expect(coldPenalty(30)).toBe(-40);
+    expect(coldPenalty(20)).toBe(-50);
+    expect(coldPenalty(0)).toBe(-65);
   });
 });
