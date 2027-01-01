@@ -2158,6 +2158,16 @@ body.dark .rp-link { color: var(--green-mid); }
 .rp-why { display: block; font-size: .74rem; color: var(--text-muted); margin-top: 1px; line-height: 1.35; }
 .rp-tonight { font-size: .76rem; color: var(--text-muted); margin: 0 0 4px; }
 .rp-plan-btn { display: block; width: 100%; -webkit-appearance: none; appearance: none; border: 0; border-radius: 12px; background: var(--green); color: #fff; font-family: var(--font-body); font-weight: 700; font-size: .9rem; padding: 12px; margin-top: 12px; cursor: pointer; }
+.rp-setup.rp-setup-btn-row { width: 100%; -webkit-appearance: none; appearance: none; background: none; border: 0; border-top: 1px solid var(--border); padding: 12px 0 0; margin-top: 12px; font: inherit; color: var(--text); text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.rp-setup-txt { font-size: .86rem; }
+.rp-setup-edit { flex-shrink: 0; border: 1.5px solid var(--green); color: var(--green); border-radius: 999px; padding: 5px 14px; font-weight: 700; font-size: .8rem; }
+body.dark .rp-setup-edit { border-color: var(--green-mid); color: var(--green-mid); }
+#setupSheet .log-sheet-title { margin: 0 !important; }
+#setupSelectRow .log-setup-chip.active { background: color-mix(in srgb, var(--green) 18%, var(--surface)) !important; border-color: var(--green) !important; }
+.ss-done { -webkit-appearance: none; appearance: none; border: 0; border-radius: 999px; background: var(--green); color: #fff; font: inherit; font-weight: 700; font-size: .88rem; padding: 8px 18px; cursor: pointer; }
+.ss-summary { position: sticky; bottom: -20px; margin: 4px -20px -20px; padding: 12px 20px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--border); font-size: .86rem; color: var(--text); text-align: center; }
+.ss-summary b { font-family: 'Space Grotesk', monospace; }
+#setupSheetBody .btn-save-profile[disabled] { opacity: .6; cursor: default; }
 .rp-pin-note { font-size: .76rem; color: var(--text-muted); text-align: center; margin-top: 6px; }
 .rp-pin.on { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--green) 14%, transparent); font-weight: 700; font-size: .88rem; color: var(--text); }
 .gl-indoor { margin-top: 6px; font-size: .86rem; color: var(--text-muted); }
@@ -2608,14 +2618,14 @@ input, select, textarea { font-size: 16px !important; }
             </div>
           </div>
           <p class="gear-options-label" style="margin-top:14px">Intensity</p>
-          <div class="gear-options" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-            <button class="ride-pill active" data-intensity="easy">😌 Easy</button>
-            <button class="ride-pill" data-intensity="moderate">💪 Moderate</button>
+          <div class="intensity-pills" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button class="ride-pill" data-intensity="easy">😌 Easy</button>
+            <button class="ride-pill active" data-intensity="moderate">💪 Moderate</button>
             <button class="ride-pill" data-intensity="hard">🔥 Hard</button>
           </div>
 
           <div style="margin-top:14px;margin-bottom:14px">
-            <button class="btn-save-profile" id="btnSaveProfile">💾 Save as setup</button>
+            <button class="btn-save-profile" id="btnSaveProfile">💾 Save as a setup</button>
           </div>
           </div><!-- /setupEditor -->
 
@@ -2751,6 +2761,20 @@ input, select, textarea { font-size: 16px !important; }
   </div>
 
   <!-- LOADING OVERLAY -->
+  <!-- Ride setup sheet: Prep's "Edit" moves #setupEditor in here while open -->
+  <div class="log-sheet-overlay hidden" id="setupSheetOverlay" role="dialog" aria-modal="true" aria-labelledby="setupSheetTitle">
+    <div class="log-sheet-backdrop" id="setupSheetBackdrop"></div>
+    <div class="log-sheet" id="setupSheet">
+      <div class="log-sheet-handle"></div>
+      <div class="log-sheet-header">
+        <div class="log-sheet-title" id="setupSheetTitle">Ride setup</div>
+        <button class="ss-done" id="setupSheetDone">Done</button>
+      </div>
+      <div id="setupSheetBody"></div>
+      <div class="ss-summary" id="setupSheetSummary" aria-live="polite"></div>
+    </div>
+  </div>
+
   <div class="log-sheet-overlay hidden" id="logSheetOverlay">
           <div class="log-sheet-backdrop" id="logSheetBackdrop"></div>
           <div class="log-sheet" id="logSheet">

@@ -186,6 +186,7 @@ function init() {
   setupSaveButton();
   setupGearTab();
   setupRidePlan();
+  setupSetupSheet();
   setupAfterRide();
   setupDarkMode();
   setupTempUnit();
@@ -1167,12 +1168,10 @@ function setupGearTab() {
 
   // Restore intensity
   const savedIntensity = localStorage.getItem('ridecheck_intensity');
-  if (savedIntensity) {
-    appState.intensity = savedIntensity;
-    document.querySelectorAll('.ride-pill[data-intensity]').forEach(p => {
-      p.classList.toggle('active', p.dataset.intensity === savedIntensity);
-    });
-  }
+  if (savedIntensity) appState.intensity = savedIntensity;
+  document.querySelectorAll('.ride-pill[data-intensity]').forEach(p => {
+    p.classList.toggle('active', p.dataset.intensity === appState.intensity);
+  });
 
   // Restore distance unit
   const savedDistUnit = localStorage.getItem('ridecheck_dist_unit');
@@ -1196,10 +1195,12 @@ function setupGearTab() {
 
   // Ride type now derived from bike type
 
-  // Unit toggle (mi / km)
-  document.querySelectorAll('.unit-btn').forEach(btn => {
+  // Unit toggle (mi / km) — only the distance buttons; the weight and log
+  // toggles share the .unit-btn class (this used to catch them too, so a tap on
+  // "lb" set the distance unit to undefined and cleared every toggle).
+  document.querySelectorAll('.unit-btn[data-unit]').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.unit-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.unit-btn[data-unit]').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       const prevUnit = appState.unit;
       appState.unit = btn.dataset.unit;
@@ -1417,7 +1418,6 @@ function renderGear() {
 // its start hour passes. (Pins saved before pinning was explicit carry no
 // `pinned` flag: they were a rider looking around, so they're dropped.)
 const PLAN_KEY = 'ridecheck_plan', PACK_KEY = 'ridecheck_pack';
-let setupEditorOpen = false;
 let planView = null;   // { date, startHour } the rider is looking at in Prep, this session only
 function savedPlan() {
   try { const p = JSON.parse(localStorage.getItem(PLAN_KEY) || 'null'); if (p && !p.pinned) { localStorage.removeItem(PLAN_KEY); return null; } return p; } catch { return null; }
@@ -1646,6 +1646,59 @@ function getPack(key) {
   try { const p = JSON.parse(localStorage.getItem(PACK_KEY) || 'null'); return p?.key === key ? (p.done || {}) : {}; } catch { return {}; }
 }
 
+// ── Ride setup sheet ─────────────────────────────────────────
+// "Edit" opens the setup (saved setups, bike, distance, intensity) as a sheet
+// over the plan, so the change happens where the rider tapped, and the plan
+// behind it updates as they go. The #setupEditor node moves into the sheet and
+// back, keeping its listeners; the sheet isn't re-rendered, so typing a
+// distance keeps focus.
+let _setupHome = null;
+const setupSheetOpen = () => !$('setupSheetOverlay')?.classList.contains('hidden');
+function openSetupSheet({ focusDistance = false } = {}) {
+  const ed = $('setupEditor'), body = $('setupSheetBody');
+  if (!ed || !body || setupSheetOpen()) return;
+  _setupHome = { parent: ed.parentNode, next: ed.nextSibling };
+  body.appendChild(ed);
+  ed.style.display = '';
+  $('setupSheetOverlay').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  renderProfileChips();
+  updateSetupSummary(computePlan());
+  if (focusDistance) { const di = $('distanceInput'); di?.focus(); di?.select?.(); }
+}
+function closeSetupSheet() {
+  if (!setupSheetOpen()) return;
+  document.activeElement?.blur?.();
+  const ed = $('setupEditor');
+  const done = () => {
+    $('setupSheetOverlay').classList.add('hidden');
+    $('setupSheet').style.animation = '';
+    document.body.style.overflow = '';
+    if (ed && _setupHome?.parent) _setupHome.parent.insertBefore(ed, _setupHome.next);
+    refreshPlan();
+  };
+  $('setupSheet').style.animation = 'sheetDown 0.2s ease forwards';
+  setTimeout(done, 200);
+}
+// The sheet's footer: what the setup means for the ride, live.
+function updateSetupSummary(plan) {
+  const el = $('setupSheetSummary');
+  if (!el || !setupSheetOpen()) return;
+  const dist = `${rideDistLabel()}${appState.distanceMi ? '' : ' (assumed)'}`;
+  const dur = `<b>${hrsMins(rideMins())}</b>`;
+  el.innerHTML = !plan ? `${escHtml(dist)} \u2248 ${dur} on the trainer`
+    : plan.none ? `${escHtml(dist)} \u2248 ${dur} \u00b7 no daylight left for it ${escHtml(planDayLabel(plan.date).toLowerCase())}`
+    : plan.w.fits ? `${escHtml(dist)} \u2248 ${dur} \u00b7 ${escHtml(planDayLabel(plan.date))} <b>${fmtClock(plan.w.start)} \u2013 ${fmtClock(plan.w.finish)}</b>`
+    : `${escHtml(dist)} \u2248 ${dur} \u00b7 not enough daylight ${escHtml(planDayLabel(plan.date).toLowerCase())} (longest: <b>${hrsMins(plan.w.mins)}</b>)`;
+}
+function setupSetupSheet() {
+  $('setupSheetDone')?.addEventListener('click', closeSetupSheet);
+  $('setupSheetBackdrop')?.addEventListener('click', closeSetupSheet);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && setupSheetOpen()) closeSetupSheet(); });
+  // Enter in the distance box means "done typing", not "close": drop the keyboard.
+  $('distanceInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+}
+
 // Pinning is the one commitment on this screen, so it gets the one primary
 // button; pinned, it turns into a quiet "Pinned to Today · Unpin".
 function pinRow(plan) {
@@ -1660,7 +1713,11 @@ function renderRidePlan(plan, items) {
   const el = $('ridePlan');
   const editor = $('setupEditor');
   const hasDist = !!appState.distanceMi;
-  if (editor) editor.style.display = (!plan || setupEditorOpen || !hasDist) ? '' : 'none';
+  // With a plan, the setup lives behind the header's Edit (a sheet); without
+  // one (indoor, or no forecast yet) it stays on the page.
+  if (editor && !setupSheetOpen()) editor.style.display = plan ? 'none' : '';
+  updateSetupSummary(plan);
+  renderProfileChips();   // lit chip + "This setup is saved" follow every change
   const gearSec = $('sectionGear');
   if (gearSec) gearSec.style.display = plan?.w ? 'none' : '';   // the pack list below replaces it
   if (!el) return;
@@ -1676,9 +1733,8 @@ function renderRidePlan(plan, items) {
   const chip = (on, attrs, label, cls = '') => `<button class="rp-chip${cls}${on ? ' on' : ''}" ${attrs}>${label}</button>`;
   const dayChips = D.time.slice(0, 7).map(t => chip(t === plan.date, `data-plan-date="${t}" aria-pressed="${t === plan.date}"`, escHtml(planDayLabel(t)))).join('');
   const setupTxt = `${BIKE_LABEL[appState.bikeType] || cap1(appState.rideType || 'road')} · ${rideDistLabel()}${hasDist ? '' : ' assumed'} · ${cap1(appState.intensity || 'moderate')}`;
-  const setupRow = `<div class="rp-setup"><span>🚲 ${escHtml(setupTxt)}</span>${hasDist
-    ? `<button class="rp-link" id="rpEdit" aria-expanded="${setupEditorOpen}">${setupEditorOpen ? 'Done' : 'Edit'}</button>`
-    : '<span style="font-size:.76rem;color:var(--text-muted)">Set your distance below</span>'}</div>`;
+  // The whole row is the button; "Edit" (or "Set distance") says what it does.
+  const setupRow = `<button class="rp-setup rp-setup-btn-row" id="rpEdit" aria-haspopup="dialog"><span class="rp-setup-txt">🚲 ${escHtml(setupTxt)}</span><span class="rp-setup-edit">${hasDist ? 'Edit' : 'Set distance'}</span></button>`;
 
   if (plan.none) {
     el.innerHTML = `<div class="rp-card"><div class="rp-eyebrow">Your ride</div><div class="rp-chips">${dayChips}</div>
@@ -1786,7 +1842,7 @@ function setupRidePlan() {
     if (st) { const p = computePlan(); if (p) viewPlan(p.date, +st.dataset.planStart); return refreshPlan(false); }
     if (e.target.closest('#rpPin')) { const p = computePlan(); if (p?.w) pinPlan(p); if (navigator.vibrate) navigator.vibrate(10); return refreshPlan(); }
     if (e.target.closest('#rpUnpin')) { unpinPlan(); showToast('Unpinned'); return refreshPlan(); }
-    if (e.target.closest('#rpEdit')) { setupEditorOpen = !setupEditorOpen; return refreshPlan(false); }
+    if (e.target.closest('#rpEdit')) return openSetupSheet({ focusDistance: !appState.distanceMi });
     const it = e.target.closest('[data-pack]');
     if (it) {
       const p = computePlan(); if (!p?.w) return;
@@ -2016,57 +2072,92 @@ function getProfiles() {
   try { return JSON.parse(localStorage.getItem('ridecheck_profiles') || '[]'); } catch { return []; }
 }
 
+// ── Saved setups ─────────────────────────────────────────────
+// A setup is a bike, a distance and an intensity. Saving the same one twice is
+// a no-op; tapping one applies all of it (bike included) and keeps it, so it
+// survives a reload; the chip that matches the current setup is lit.
+const INTENSITY_LABEL = { easy: 'Easy', moderate: 'Moderate', hard: 'Hard' };
+const setupSig = x => [x.bikeType || 'road', Math.round((x.distanceMi || 0) * 10), x.unit || 'mi', x.intensity || 'moderate'].join('|');
+const currentSetup = () => ({ bikeType: appState.bikeType, distanceMi: appState.distanceMi, unit: appState.unit, intensity: appState.intensity });
+const setupName = x => `${BIKE_LABEL[x.bikeType] || (x.bikeType === 'stationary' ? 'Stationary' : cap1(x.rideType || 'road'))} \u00b7 ${INTENSITY_LABEL[x.intensity] || 'Moderate'}`;
+const setupDist = x => x.distanceMi ? (x.unit === 'km' ? Math.round(x.distanceMi * 1.60934) + ' km' : Math.round(x.distanceMi) + ' mi') : '';
+
 function setupProfiles() {
   renderProfileChips();
   $('btnSaveProfile')?.addEventListener('click', () => {
+    if (!appState.distanceMi) { showToast('Add a distance first, then save it'); $('distanceInput')?.focus(); return; }
+    const cur = currentSetup();
+    const profiles = getProfiles();
+    if (profiles.some(p => setupSig(p) === setupSig(cur))) { showToast('Already saved'); return; }
     const dist = parseFloat($('distanceInput')?.value);
     const wt   = parseFloat($('weightInput')?.value);
-    if (!dist) { showToast('Enter a distance to save a setup'); return; }
     const profile = {
-      id: Date.now(),
-      isDefault: false,
+      id: Date.now(), isDefault: false,
       label: buildProfileLabel(appState.rideType, appState.distanceMi, appState.unit, appState.intensity),
-      rideType: appState.rideType,
-      bikeType: appState.bikeType,
-      distanceVal: dist,
-      unit: appState.unit,
-      distanceMi: appState.distanceMi,
-      weightVal: wt || null,
-      weightUnit: appState.weightUnit,
-      weightKg: appState.weightKg,
+      rideType: appState.rideType, bikeType: appState.bikeType,
+      distanceVal: dist, unit: appState.unit, distanceMi: appState.distanceMi,
+      weightVal: wt || null, weightUnit: appState.weightUnit, weightKg: appState.weightKg,
       intensity: appState.intensity,
     };
-    const profiles = getProfiles();
     profiles.unshift(profile);
     if (profiles.length > 5) profiles.pop();
     localStorage.setItem('ridecheck_profiles', JSON.stringify(profiles));
+    appState.activeProfile = profile;
+    if (navigator.vibrate) navigator.vibrate(10);
+    showToast(`Saved: ${setupName(profile)} \u00b7 ${setupDist(profile)}`);
     renderProfileChips();
   });
+}
+
+// Apply a saved setup: state, every control, and storage (so it sticks).
+function applySetup(p) {
+  appState.bikeType = p.bikeType || (p.rideType === 'commute' ? 'commuter' : p.rideType) || 'road';
+  appState.rideType = bikeTypeToRideType(appState.bikeType);
+  appState.unit = p.unit || 'mi';
+  appState.distanceMi = p.distanceMi || null;
+  appState.intensity = p.intensity || 'moderate';
+  if (p.weightKg) { appState.weightKg = p.weightKg; appState.weightUnit = p.weightUnit || appState.weightUnit; }
+  appState.activeProfile = p;
+  document.querySelectorAll('.ride-pill[data-bike]').forEach(b => b.classList.toggle('active', b.dataset.bike === appState.bikeType));
+  document.querySelectorAll('.unit-btn[data-unit]').forEach(b => b.classList.toggle('active', b.dataset.unit === appState.unit));
+  document.querySelectorAll('.ride-pill[data-intensity]').forEach(b => b.classList.toggle('active', b.dataset.intensity === appState.intensity));
+  const di = $('distanceInput');
+  const shown = p.distanceVal || (p.distanceMi ? Math.round(appState.unit === 'km' ? p.distanceMi * 1.60934 : p.distanceMi) : '');
+  if (di) di.value = shown;
+  localStorage.setItem('ridecheck_bike_type', appState.bikeType);
+  localStorage.setItem('ridecheck_ride_type', appState.rideType);
+  if (appState.bikeType !== 'stationary') localStorage.setItem(OUTDOOR_BIKE_KEY, appState.bikeType);
+  localStorage.setItem('ridecheck_dist_unit', appState.unit);
+  localStorage.setItem('ridecheck_intensity', appState.intensity);
+  if (shown) localStorage.setItem('ridecheck_distance', String(shown)); else localStorage.removeItem('ridecheck_distance');
 }
 
 function renderProfileChips() {
   const row = $('setupSelectRow');
   if (!row) return;
   const profiles = getProfiles();
-  const activeId = appState.activeProfile?.id;
-
-  if (!profiles.length) {
-    row.style.display = 'none';
-    return;
+  const curSig = setupSig(currentSetup());
+  const saveBtn = $('btnSaveProfile');
+  if (saveBtn) {
+    const saved = appState.distanceMi && profiles.some(p => setupSig(p) === curSig);
+    saveBtn.disabled = !!saved;
+    saveBtn.textContent = saved ? '\u2713 This setup is saved' : '\u{1F4BE} Save as a setup';
   }
+  if (!profiles.length) { row.style.display = 'none'; return; }
   row.style.display = '';
 
-  const bikeIcon = (type) => ({road:'\u{1F6B4}',gravel:'\u{1FAA8}',mtb:'\u{1F33F}',commuter:'\u{1F3D9}','e-bike':'\u26A1',stationary:'\u{1F3E0}'}[type] || '\u{1F6B4}');
+  const bikeIcon = type => ({ road: '\u{1F6B4}', gravel: '\u{1FAA8}', mtb: '\u{1F33F}', commuter: '\u{1F3D9}\uFE0F', ebike: '\u26A1', stationary: '\u{1F3E0}' }[type] || '\u{1F6B4}');
   row.innerHTML = `
     <div class="log-setups-label">Saved setups</div>
     <div class="prep-setups-scroll">
       ${profiles.map(p => {
-        const dist = p.distanceMi ? (p.unit === 'km' ? Math.round(p.distanceMi * 1.60934) + ' km' : Math.round(p.distanceMi) + ' mi') : '';
-        return '<button class="log-setup-chip ' + (p.id === activeId ? 'active' : '') + '" data-id="' + p.id + '" style="flex-shrink:0">' +
+        const dist = setupDist(p);
+        const on = setupSig(p) === curSig;
+        return '<button class="log-setup-chip ' + (on ? 'active' : '') + '" data-id="' + p.id + '" aria-pressed="' + on + '" style="flex-shrink:0">' +
           '<span class="log-chip-icon">' + bikeIcon(p.bikeType || p.rideType) + '</span>' +
-          '<span class="log-chip-label">' + escHtml(p.rideType) + '</span>' +
+          '<span class="log-chip-label">' + escHtml(setupName(p)) + '</span>' +
           (dist ? '<span class="log-chip-dist">' + dist + '</span>' : '') +
-          '<span class="profile-chip-del" data-del="' + p.id + '">\u2715</span>' +
+          '<span class="profile-chip-del" data-del="' + p.id + '" role="button" aria-label="Delete this setup">\u2715</span>' +
           '</button>';
       }).join('')}
     </div>
@@ -2074,8 +2165,9 @@ function renderProfileChips() {
 
   row.querySelectorAll('.log-setup-chip').forEach(chip => {
     chip.addEventListener('click', e => {
-      if (e.target.closest('.profile-chip-del')) {
-        const delId = parseInt(e.target.dataset.del);
+      const del = e.target.closest('.profile-chip-del');
+      if (del) {
+        const delId = parseInt(del.dataset.del);
         const profs = getProfiles().filter(x => x.id !== delId);
         localStorage.setItem('ridecheck_profiles', JSON.stringify(profs));
         if (appState.activeProfile?.id === delId) appState.activeProfile = null;
@@ -2086,17 +2178,8 @@ function renderProfileChips() {
       }
       const p = getProfiles().find(x => x.id === parseInt(chip.dataset.id));
       if (!p) return;
-      appState.rideType = p.rideType;
-      appState.distanceMi = p.distanceMi;
-      appState.unit = p.unit;
-      appState.weightKg = p.weightKg || 70;
-      appState.weightUnit = p.weightUnit || 'kg';
-      appState.intensity = p.intensity || 'moderate';
-      appState.activeProfile = p;
-      document.querySelectorAll('.ride-pill[data-type]').forEach(btn => btn.classList.toggle('active', btn.dataset.type === p.rideType));
-      if ($('distanceInput')) $('distanceInput').value = p.distanceVal || '';
-      document.querySelectorAll('.unit-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.unit === p.unit));
-      document.querySelectorAll('.ride-pill[data-intensity]').forEach(btn => btn.classList.toggle('active', btn.dataset.intensity === p.intensity));
+      applySetup(p);
+      if (navigator.vibrate) navigator.vibrate(8);
       renderProfileChips();
       if (appState.weather) renderGear();
       renderProfileContext();
