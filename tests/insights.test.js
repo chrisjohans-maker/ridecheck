@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeInsights } from '../src/lib/insights.js';
+import { computeInsights, lastRideLike } from '../src/lib/insights.js';
 
 const now = new Date(2026, 7, 12, 12, 0); // Wed Aug 12 2026
 const daysAgo = n => {
@@ -146,5 +146,25 @@ describe('computeInsights', () => {
     ];
     const r = computeInsights(log, now);
     expect(r.byFeel).toEqual({ great: 1, good: 2, tough: 0, bad: 1 });
+  });
+});
+
+describe('lastRideLike', () => {
+  const now = new Date('2027-01-01T10:35:00');
+  const r = (date, tempF, feel, extra = {}) => ({ id: date, date, tempF, feel, distanceMi: 20, ...extra });
+  it('picks the most recent ride within 5°F that has a feel', () => {
+    const log = [r('2026-12-28T08:00:00', 40, 'good'), r('2026-12-30T08:00:00', 44, 'tough'), r('2026-12-31T08:00:00', 55, 'great')];
+    expect(lastRideLike(log, 42, { now }).date).toBe('2026-12-30T08:00:00');
+  });
+  it('skips rides with no feel, no temperature, reconstructed ones, and future ones', () => {
+    const log = [r('2026-12-31T08:00:00', 42, null), { date: '2026-12-30T08:00:00', feel: 'good' },
+      r('2026-12-29T08:00:00', 42, 'good', { source: 'reconstructed' }), r('2027-01-02T08:00:00', 42, 'good')];
+    expect(lastRideLike(log, 42, { now })).toBeNull();
+  });
+  it('ignores rides older than two years', () => {
+    expect(lastRideLike([r('2024-12-01T08:00:00', 42, 'good')], 42, { now })).toBeNull();
+  });
+  it('needs a temperature to compare', () => {
+    expect(lastRideLike([r('2026-12-31T08:00:00', 42, 'good')], undefined, { now })).toBeNull();
   });
 });
