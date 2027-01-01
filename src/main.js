@@ -11,7 +11,7 @@ import { scoreHour, weatherPenalty, hourInputs, daylightPenalty } from './lib/sc
 import { BANDS, BAND_ORDER, verdict as bandVerdict, verdictText, hazardsFor, hazardWhy, mergeHazards, averageCats, isWetCode } from './lib/bands.js';
 import { summarizeNowcast } from './lib/nowcast.js';
 import { windStrategy, latestSafeStart } from './lib/advice.js';
-import { computeInsights } from './lib/insights.js';
+import { computeInsights, lastRideLike } from './lib/insights.js';
 import { weatherSvg, uiIcon } from './lib/weather-icons.js';
 import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
@@ -1502,7 +1502,14 @@ function logPlannedRide(feel) {
   if (!pr) return renderAfterRide();
   const log = getRideLog();
   let entry = pr.entry && log.find(e => e.id === pr.entry.id);
-  if (entry) entry.feel = feel;
+  if (entry) {
+    entry.feel = feel;
+    // A synced ride has no weather; keep the plan's, so "last ride like this" can use it.
+    if (typeof entry.tempF !== 'number' && typeof snap.tempF === 'number') {
+      const wmo = WMO_CODES[snap.code] || {};
+      Object.assign(entry, { tempF: snap.tempF, weatherLabel: entry.weatherLabel || wmo.label || null });
+    }
+  }
   else {
     const wmo = WMO_CODES[snap.code] || {};
     entry = logEntryFromRide(snap, feel, { id: Date.now(), location: appState.geo?.label || null, icon: wmo.icon || '🚲', label: wmo.label || null });
@@ -1545,6 +1552,21 @@ function planDayLabel(date, long = false) {
 }
 const WET_WORD = { drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storms: 'Storms' };
 const BIKE_LABEL = { road: 'Road', gravel: 'Gravel', mtb: 'MTB', commuter: 'Commuter', ebike: 'E-bike' };
+// "Last ride near 42°F: Dec 14 · 28 mi · 👍 Good — 'forgot gloves'" from the
+// rider's own log (src/lib/insights.js), or '' when there's no such ride yet.
+const FEEL_WORD = { great: ['😄', 'Great'], good: ['👍', 'Good'], tough: ['😤', 'Tough'], bad: ['😞', 'Bad'] };
+function lastRideLikeHtml(tempF, style = '') {
+  const e = lastRideLike(getRideLog(), tempF);
+  if (!e) return '';
+  const today = locationNow().date;
+  const day = e.date.slice(0, 10) === today ? 'Today'
+    : new Date(e.date).toLocaleDateString([], { month: 'short', day: 'numeric', ...(Date.now() - new Date(e.date).getTime() > 300 * 864e5 ? { year: 'numeric' } : {}) });
+  const dist = e.distanceMi ? ` · ${appState.unit === 'km' ? `${Math.round(e.distanceMi * 1.60934)} km` : `${Math.round(e.distanceMi)} mi`}` : '';
+  const [emoji, word] = FEEL_WORD[e.feel] || ['', e.feel];
+  const note = e.notes && e.source !== 'strava' ? ` — “${escHtml(e.notes.length > 70 ? e.notes.slice(0, 68) + '…' : e.notes)}”` : '';
+  return `<div class="last-like"${style ? ` style="${style}"` : ''}>Last ride near ${toDisplay(tempF)}${unitLabel()}: ${escHtml(day)}${dist} · ${emoji} ${escHtml(word)}${note}</div>`;
+}
+
 function getPack(key) {
   try { const p = JSON.parse(localStorage.getItem(PACK_KEY) || 'null'); return p?.key === key ? (p.done || {}) : {}; } catch { return {}; }
 }
@@ -1599,11 +1621,13 @@ function renderRidePlan(plan, items) {
         <div class="rp-big" style="color:var(--band-caution)">${escHtml(cap1(v.caution.label))}</div>
         <div style="font-size:.84rem;color:var(--text);margin-top:5px;line-height:1.4">${escHtml(hazardWhy(v.caution, hazardFmt()))}</div>
         <div style="font-size:.8rem;color:var(--text-muted);margin-top:5px">Otherwise: <b style="color:${bandColor(v.sev)}">${escHtml(otherwiseText(v))}</b></div>
+        ${lastRideLikeHtml(rows[0].air)}
       </div>`
     : `<div class="rp-card" style="border-left:4px solid ${vColor}">
         <div class="rp-eyebrow">For your ride</div>
         <div class="rp-big" style="color:${vColor}">${escHtml(v.label)}</div>
         ${suffix ? `<div class="rp-suffix">${escHtml(suffix)}</div>` : ''}
+        ${lastRideLikeHtml(rows[0].air)}
       </div>`;
 
   const windUnit = appState.tempUnit === 'C' ? 'km/h' : 'mph';
@@ -3742,11 +3766,11 @@ function renderGlanceable(current, hourly, score) {
   if (score < 20) {
     el.innerHTML = 'Consider a rest day or ride indoors.' + heatWarning + stormWarning + aqiWarning;
   } else if (!timeLead) {
-    el.innerHTML = windowText + ' \u00b7 <span class="gl-kit">' + cap1(kit) + '</span>' + windText + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = windowText + ' \u00b7 <span class="gl-kit">' + cap1(kit) + '</span>' + windText + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   } else if (score < 35) {
-    el.innerHTML = windowText + ' if you must \u2014 ' + kit + planLink + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = windowText + ' if you must \u2014 ' + kit + planLink + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   } else {
-    el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + planLink + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + planLink + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   }
 }
 

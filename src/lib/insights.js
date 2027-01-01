@@ -95,3 +95,20 @@ export function computeInsights(log, now = new Date(), opts = {}) {
 
   return { totalRides, totalMi, avgMi, longestMi, weeks, months, thisMonthMi, byFeel, scoped };
 }
+
+// The most recent real ride at a similar air temperature that the rider said
+// how it felt — "Last ride near 42°F: Dec 14 · 28 mi · 👍 Good". Only rides with
+// a logged temperature and a feel count; reconstructed entries never do (their
+// feel was never reported). Dates are the log's local-naive strings; `now` too.
+export function lastRideLike(log, tempF, { now = new Date(), withinF = 5, maxDays = 730 } = {}) {
+  if (typeof tempF !== 'number' || !isFinite(tempF)) return null;
+  const t = now.getTime(), oldest = t - maxDays * 864e5;
+  let best = null, bestT = -Infinity;
+  for (const e of log || []) {
+    if (!e || typeof e.tempF !== 'number' || !e.feel || e.source === 'reconstructed' || typeof e.date !== 'string') continue;
+    const d = new Date(e.date).getTime();
+    if (!(d <= t) || d < oldest || Math.abs(e.tempF - tempF) > withinF) continue;
+    if (d > bestT) { best = e; bestT = d; }
+  }
+  return best;
+}
