@@ -12,6 +12,7 @@ import { BANDS, BAND_ORDER, verdict as bandVerdict, verdictText, hazardsFor, haz
 import { summarizeNowcast } from './lib/nowcast.js';
 import { windStrategy, latestSafeStart } from './lib/advice.js';
 import { computeInsights, lastRideLike } from './lib/insights.js';
+import { homeFor, distanceInContext, contextLine } from './lib/context.js';
 import { weatherSvg, uiIcon } from './lib/weather-icons.js';
 import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
@@ -958,6 +959,7 @@ function renderAll() {
     () => { renderWeekForecast(weather.daily); renderMiniOutlook(); },
     () => renderGear(),
     () => renderAfterRide(),
+    () => renderLogInsights(),   // distance in context measures from this location
     () => renderBestWindow(weather.hourly),
     () => renderConditionsPills(calcConfidence(current, weather.hourly).factors),
   ];
@@ -2590,6 +2592,14 @@ function renderLogInsights() {
     </div>`
   ).join('');
 
+  // ── Distance in context: the total as a trip from where they ride
+  // (src/lib/context.js), e.g. "That's about Chicago → Atlanta, as the crow flies".
+  const home = homeFor(log, [...getLocationHistory(), ...getSaved()], appState.geo);
+  const trip = distanceInContext(ins.totalMi, home);
+  const ctx = trip
+    ? `<div class="log-context" style="margin-top:10px;font-size:0.8rem;color:var(--text-muted);text-align:center;">${trip.kind === 'world' ? '\u{1F30D}' : '\u{1F5FA}\uFE0F'} ${escHtml(contextLine(trip))}</div>`
+    : '';
+
   // ── Monthly distance — labeled bars, current month emphasized. A specific year
   // renders all 12 months in a denser "year in review" style: single-letter labels
   // and no per-bar numbers (they'd collide in 12 narrow columns; the value lives in
@@ -2652,6 +2662,7 @@ function renderLogInsights() {
       </div>
     </div>
     <div style="display:flex;gap:8px;">${tiles}</div>
+    ${ctx}
     ${chart}
     ${feel}
   `;
