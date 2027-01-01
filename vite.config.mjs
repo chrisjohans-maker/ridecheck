@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
 
 // One id per build: baked into the bundle as __BUILD_ID__ and emitted to
 // dist/version.json. The running app compares the two to detect a new deploy.
@@ -21,6 +22,13 @@ export default defineConfig({
   ],
   build: {
     outDir: 'dist',
+    // Two pages: the app, and /r/, the globe a rider texts from Insights.
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        reach: fileURLToPath(new URL('./r/index.html', import.meta.url)),
+      },
+    },
   },
   test: {
     // Pure logic only — no DOM needed.

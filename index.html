@@ -2178,48 +2178,8 @@ body.dark .rp-setup-edit { border-color: var(--green-mid); color: var(--green-mi
 .log-context-txt { flex: 1; min-width: 0; }
 .log-context-go { flex-shrink: 0; font-weight: 700; color: var(--green); white-space: nowrap; }
 body.dark .log-context-go { color: var(--green-mid); }
-/* Your miles, mapped */
 #milesSheet .log-sheet-title { margin: 0 !important; }
 #milesSheet .log-sheet-header { margin-bottom: 8px !important; }
-.mm-head { font-size: .86rem; color: var(--text-muted); margin-bottom: 10px; }
-.mm-head b { font-family: var(--font-data); font-size: 1.15rem; color: var(--text); }
-.mm-head-line { margin-top: 2px; }
-.mm-stick { position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 6px 0 8px; margin: 0 -2px; }
-.mm-globe { position: relative; margin: 0 -20px; }
-#milesGlobe { display: block; width: 100%; height: min(300px, 80vw, 40vh); touch-action: none; cursor: grab; }
-#milesGlobe:active { cursor: grabbing; }
-.mm-globe .mm-map-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; font-size: .8rem; color: var(--text-muted); text-align: center; }
-.mm-hint { position: absolute; right: 20px; bottom: 0; font-size: .66rem; color: var(--text-faint); pointer-events: none; }
-.mm-player { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
-.mm-player[hidden], .mm-hint[hidden], .mm-next[hidden] { display: none; }
-.mm-play { flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--green); color: #fff; font-size: .92rem; font-weight: 700; cursor: pointer; display: grid; place-items: center; -webkit-appearance: none; appearance: none; padding: 0; }
-.mm-ctr { flex-shrink: 0; min-width: 104px; font-size: .78rem; color: var(--text-muted); }
-.mm-ctr b { display: block; font-family: var(--font-data); font-size: .98rem; color: var(--text); }
-.mm-scrub { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--green-mid) var(--p, 100%), var(--border) var(--p, 100%)); outline: none; margin: 0; }
-.mm-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); border: 2px solid var(--green-mid); cursor: pointer; }
-.mm-scrub::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--surface); border: 2px solid var(--green-mid); cursor: pointer; }
-.mm-cap { min-height: 1.3em; margin-top: 8px; font-size: .8rem; color: var(--text-muted); text-align: center; }
-.mm-cap b { color: var(--text); }
-.mm-next { display: block; width: 100%; -webkit-appearance: none; appearance: none; font: inherit; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin: 4px 0 6px; cursor: pointer; }
-.mm-next.on { border-color: var(--text-muted); }
-.mm-next-top { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; font-weight: 600; }
-.mm-next-top b { font-family: var(--font-data); white-space: nowrap; }
-.mm-next-k { font-size: .64rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); font-weight: 700; margin-right: 4px; }
-.mm-next-bar { display: block; height: 5px; border-radius: 3px; background: var(--border); margin-top: 8px; overflow: hidden; }
-.mm-next-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--green-mid); }
-.mm-grp { font-size: .62rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); font-weight: 700; margin: 12px 0 2px; }
-.mm-row { display: flex; align-items: baseline; gap: 10px; width: 100%; -webkit-appearance: none; appearance: none; background: none; border: 0; border-top: 1px solid var(--border); padding: 10px 4px; font: inherit; font-size: .86rem; color: var(--text); text-align: left; cursor: pointer; }
-.mm-grp + .mm-row { border-top: 0; }
-.mm-row.on { background: color-mix(in srgb, var(--green) 12%, transparent); border-radius: 10px; border-top-color: transparent; }
-.mm-row.on + .mm-row { border-top-color: transparent; }
-.mm-row-world { cursor: default; }
-.mm-row { transition: opacity .25s; }
-.mm-row.ahead { opacity: .3; }
-.mm-next.mm-next-world { cursor: default; }
-.mm-date { flex: 0 0 auto; min-width: 4.4em; font-size: .76rem; color: var(--text-muted); }
-.mm-name { flex: 1; min-width: 0; font-weight: 600; }
-.mm-mi { flex-shrink: 0; font-family: var(--font-data); font-size: .8rem; color: var(--text-muted); }
-.mm-foot { margin: 14px 0 0; font-size: .74rem; color: var(--text-faint); line-height: 1.4; text-align: center; }
 .gl-plan { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--green); cursor: pointer; white-space: nowrap; }
 body.dark .gl-plan { color: var(--green-mid); }
 .last-like { font-size: .8rem; color: var(--text-muted); line-height: 1.4; margin-top: 8px; }

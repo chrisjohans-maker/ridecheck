@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Miles ridden, mapped · RideCheck</title>
+<meta name="description" content="A season of riding on a globe: tap to watch the miles add up, city by city." />
+<meta property="og:title" content="Miles ridden, mapped" />
+<meta property="og:description" content="Tap to watch the miles add up on a globe, city by city." />
+<meta property="og:site_name" content="RideCheck" />
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#F7F8F6" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0f0f13" media="(prefers-color-scheme: dark)" />
+<link rel="icon" href="/favicon.ico" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+/* The page a rider's text opens (src/share.js): their globe, nothing else of
+   the app. Colours follow the app's, light or dark with the phone. */
+:root { --bg: #F7F8F6; --surface: #FFFFFF; --border: #E4E8E0; --text: #111310; --text-muted: #6B7068; --text-faint: #9CA39A; --green: #2D6A4F; --green-mid: #52B788; --blue: #2563EB; --font-body: 'DM Sans', system-ui, sans-serif; --font-data: 'Space Grotesk', monospace; }
+body.dark { --bg: #0f0f13; --surface: #1a1a22; --border: #2a2a36; --text: #f0eff8; --text-muted: #8b8a9e; --text-faint: #555468; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-body); -webkit-text-size-adjust: 100%; }
+.r-wrap { max-width: 480px; margin: 0 auto; padding: env(safe-area-inset-top, 0px) 0 calc(24px + env(safe-area-inset-bottom, 0px)); }
+.r-top { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 6px; }
+.r-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; font-family: var(--font-data); font-weight: 700; font-size: .95rem; letter-spacing: -.01em; }
+.r-brand img { width: 22px; height: 22px; border-radius: 6px; }
+.r-card { background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 16px 20px 20px; }
+@media (min-width: 481px) { .r-card { border: 1px solid var(--border); border-radius: 20px; } }
+.r-title { font-family: var(--font-data); font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; margin: 0 0 10px; }
+.r-foot { padding: 16px 20px 0; font-size: .78rem; color: var(--text-muted); line-height: 1.45; text-align: center; }
+.r-foot a { color: var(--green); font-weight: 700; text-decoration: none; white-space: nowrap; }
+body.dark .r-foot a { color: var(--green-mid); }
+.r-bad { padding: 28px 4px; text-align: center; color: var(--text-muted); font-size: .92rem; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="r-wrap">
+  <header class="r-top"><a class="r-brand" href="/"><img src="/favicon.ico" alt="" />RideCheck</a></header>
+  <main class="r-card">
+    <h1 class="r-title" id="rTitle">Miles ridden, mapped</h1>
+    <div id="reach"></div>
+  </main>
+  <footer class="r-foot">Shared from RideCheck. The rides are inside this link, and nothing was uploaded. <a href="/">Plan your own rides ›</a></footer>
+</div>
+<script type="module" src="/src/share.js"></script>
+</body>
+</html>
