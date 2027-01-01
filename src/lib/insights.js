@@ -93,7 +93,7 @@ export function computeInsights(log, now = new Date(), opts = {}) {
   const byFeel = { great: 0, good: 0, tough: 0, bad: 0 };
   for (const e of rides) if (e.feel && byFeel[e.feel] != null) byFeel[e.feel]++;
 
-  return { totalRides, totalMi, avgMi, longestMi, weeks, months, thisMonthMi, byFeel, scoped };
+  return { totalRides, totalMi, avgMi, longestMi, weeks, months, thisMonthMi, byFeel, scoped, rides };
 }
 
 // The most recent real ride at a similar air temperature that the rider said

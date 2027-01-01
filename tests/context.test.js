@@ -24,18 +24,18 @@ describe('cities table', () => {
 
 describe('distanceInContext', () => {
   it('reads a total as a one-way trip from home', () => {
-    expect(line(600)).toBe("That's about Chicago → Atlanta, as the crow flies");
-    expect(line(170)).toBe("That's about Chicago → Indianapolis, as the crow flies");
+    expect(line(600)).toBe("That's about Chicago → Atlanta in a straight line");
+    expect(line(170)).toBe("That's about Chicago → Indianapolis in a straight line");
   });
   it('uses there-and-back in the home country before a city abroad', () => {
-    expect(line(2500)).toBe("That's about Chicago → Miami and back, as the crow flies");
+    expect(line(2500)).toBe("That's about Chicago → Miami and back in a straight line");
   });
   it('abroad, only cities of a million or more', () => {
     const c = distanceInContext(7000, CHI);
     expect(c).toMatchObject({ kind: 'to', to: 'Delhi' });
   });
   it('says "farther than" when nothing lands within 10%', () => {
-    expect(line(100)).toBe("That's farther than Chicago → Milwaukee, as the crow flies");
+    expect(line(100)).toBe("That's farther than Chicago → Milwaukee in a straight line");
   });
   it('stays quiet for short totals', () => {
     expect(distanceInContext(12, CHI)).toBeNull();
@@ -48,7 +48,7 @@ describe('distanceInContext', () => {
     expect(line(EARTH_MI * 0.95)).toBe("That's 95% of the way around the world");
   });
   it('works outside the US', () => {
-    expect(line(900, { name: 'London', lat: 51.51, lon: -0.13 })).toBe("That's about London → Rome, as the crow flies");
+    expect(line(900, { name: 'London', lat: 51.51, lon: -0.13 })).toBe("That's about London → Rome in a straight line");
   });
 });
 

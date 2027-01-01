@@ -12,7 +12,8 @@ import { BANDS, BAND_ORDER, verdict as bandVerdict, verdictText, hazardsFor, haz
 import { summarizeNowcast } from './lib/nowcast.js';
 import { windStrategy, latestSafeStart } from './lib/advice.js';
 import { computeInsights, lastRideLike } from './lib/insights.js';
-import { homeFor, distanceInContext, contextLine } from './lib/context.js';
+import { homeFor, distanceInContext, contextLine, milestones } from './lib/context.js';
+import { milesMapSvg } from './lib/milesmap.js';
 import { weatherSvg, uiIcon } from './lib/weather-icons.js';
 import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
@@ -301,6 +302,7 @@ function init() {
   setupShare();
   setupLogFilter();
   setupInsightsShare();
+  setupMilesSheet();
   setupSettings();
   setupSync();
   autoLoadDefaultProfile();
@@ -2744,11 +2746,13 @@ function renderLogInsights() {
   ).join('');
 
   // ── Distance in context: the total as a trip from where they ride
-  // (src/lib/context.js), e.g. "That's about Chicago → Atlanta, as the crow flies".
+  // (src/lib/context.js), e.g. "That's about Chicago → Atlanta in a straight
+  // line". Tapping it opens "Your miles, mapped" for the same slice of rides.
   const home = homeFor(log, [...getLocationHistory(), ...getSaved()], appState.geo);
   const trip = distanceInContext(ins.totalMi, home);
+  milesScope = trip ? { rides: ins.rides, home, trip, scopeLabel, allTime: fYear === 'all' } : null;
   const ctx = trip
-    ? `<div class="log-context" style="margin-top:10px;font-size:0.8rem;color:var(--text-muted);text-align:center;">${trip.kind === 'world' ? '\u{1F30D}' : '\u{1F5FA}\uFE0F'} ${escHtml(contextLine(trip))}</div>`
+    ? `<button type="button" class="log-context" id="logContext" aria-haspopup="dialog"><span class="log-context-ic" aria-hidden="true">${trip.kind === 'world' ? '\u{1F30D}' : '\u{1F5FA}\uFE0F'}</span><span class="log-context-txt">${escHtml(contextLine(trip))}</span><span class="log-context-go">Map \u203A</span></button>`
     : '';
 
   // ── Monthly distance — labeled bars, current month emphasized. A specific year
@@ -3174,6 +3178,100 @@ async function shareInsightsImage(btn) {
     btn.style.visibility = '';
     btn.disabled = false;
   }
+}
+
+// ─── YOUR MILES, MAPPED ───────────────────────────────────────
+// Tapping the Insights "That's about Chicago → Atlanta" line opens a sheet
+// with the same slice of rides drawn out: an outline map (src/lib/land.js,
+// loaded the first time the sheet opens, so it costs nothing until then and
+// works offline after) with straight lines from home to each city the running
+// total has passed, the date each was reached, and how far to the next.
+// Nothing about the rider's location leaves the phone.
+let milesScope = null;   // set by renderLogInsights: { rides, home, trip, scopeLabel, allTime }
+let milesState = null;   // while open: { m, selected, land }
+let landModule = null;
+const milesSheetOpen = () => !$('milesSheetOverlay')?.classList.contains('hidden');
+const milesDist = mi => appState.unit === 'km'
+  ? `${Math.round(mi * 1.60934).toLocaleString()} km` : `${Math.round(mi).toLocaleString()} mi`;
+function milesDate(iso, withYear) {
+  const d = new Date(iso);
+  return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}${withYear ? `, ${d.getFullYear()}` : ''}`;
+}
+
+function openMilesSheet() {
+  if (!milesScope || milesSheetOpen()) return;
+  const { rides, home, trip, scopeLabel, allTime } = milesScope;
+  const m = milestones(rides, home, { pin: trip.kind === 'world' ? null : trip.to });
+  if (!m) return;
+  const years = new Set(m.reached.map(r => r.date.slice(0, 4)));
+  milesState = { m, selected: null, withYear: allTime && years.size > 1 };
+  const next = m.next;
+  const prevMi = m.reached.length ? m.reached[m.reached.length - 1].mi : 0;
+  const pct = next ? Math.max(0, Math.min(100, ((m.total - prevMi) / (next.mi - prevMi)) * 100)) : 100;
+  const row = (c, i) => c.world
+    ? `<div class="mm-row mm-row-world"><span class="mm-date">${milesDate(c.date, milesState.withYear)}</span><span class="mm-name">\u{1F30D} ${escHtml(c.name)}</span><span class="mm-mi">${milesDist(c.mi)}</span></div>`
+    : `<button type="button" class="mm-row" data-mm="${escHtml(c.name)}"><span class="mm-date">${milesDate(c.date, milesState.withYear)}</span><span class="mm-name">${escHtml(c.name)}</span><span class="mm-mi">${milesDist(c.mi)}</span></button>`;
+  $('milesSheetBody').innerHTML = `
+    <div class="mm-head"><b>${milesDist(m.total)}</b> · ${escHtml(scopeLabel)}<div class="mm-head-line">${escHtml(contextLine(trip))}</div></div>
+    <div class="mm-stick">
+      <div class="mm-map" id="milesMap"><div class="mm-map-msg">Loading map…</div></div>
+      <div class="mm-cap" id="milesCap" aria-live="polite"></div>
+    </div>
+    ${next ? `<${next.world ? 'div' : 'button type="button"'} class="mm-next"${next.world ? '' : ` data-mm="${escHtml(next.name)}"`}>
+      <span class="mm-next-top"><span><span class="mm-next-k">Next</span> ${next.world ? '\u{1F30D} ' : ''}${escHtml(next.name)}</span><b>${milesDist(next.toGo)} to go</b></span>
+      <span class="mm-next-bar"><span style="width:${pct.toFixed(1)}%"></span></span>
+    </${next.world ? 'div' : 'button'}>` : ''}
+    ${m.reached.length ? `<div class="mm-grp">Reached</div>${m.reached.map(row).reverse().join('')}` : ''}
+    <p class="mm-foot">Measured in a straight line from ${escHtml(home.name)} over the curve of the Earth, so long lines bend on a flat map. The roads you rode are longer.</p>`;
+  $('milesSheetOverlay').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  $('milesSheet').scrollTop = 0;
+  selectMilesCity(null);
+  const draw = land => { if (milesSheetOpen() && milesState?.m === m) { milesState.land = land; selectMilesCity(milesState.selected); } };
+  if (landModule) draw(landModule);
+  else import('./lib/land.js').then(mod => { landModule = mod; draw(mod); }).catch(() => {
+    const el = $('milesMap');
+    if (el && milesState?.m === m) el.innerHTML = '<div class="mm-map-msg">The map needs a connection the first time it opens.</div>';
+  });
+}
+
+// Highlight a city on the map, in the list and in the caption; null = the
+// latest one reached (else the next).
+function selectMilesCity(name) {
+  if (!milesState) return;
+  const { m, land } = milesState;
+  const cities = m.reached.filter(c => !c.world);
+  const next = m.next && !m.next.world ? m.next : null;
+  const c = (name && [...cities, next].find(x => x?.name === name)) || cities[cities.length - 1] || next;
+  milesState.selected = c?.name || null;
+  if (land) $('milesMap').innerHTML = milesMapSvg(m, land, { selected: milesState.selected, pxWidth: $('milesMap').clientWidth || 340 });
+  document.querySelectorAll('#milesSheetBody [data-mm]').forEach(b => b.classList.toggle('on', b.dataset.mm === milesState.selected && b.tagName === 'BUTTON'));
+  const cap = $('milesCap');
+  if (cap) cap.innerHTML = !c ? ''
+    : `<b>${escHtml(c.name)}</b> · ${milesDist(c.mi)} from ${escHtml(m.home.name)} · ${c === next ? `${milesDist(next.toGo)} to go` : `reached ${milesDate(c.date, milesState.withYear)}`}`;
+}
+
+function closeMilesSheet() {
+  if (!milesSheetOpen()) return;
+  const sheet = $('milesSheet');
+  sheet.style.animation = 'sheetDown 0.2s ease forwards';
+  setTimeout(() => {
+    $('milesSheetOverlay').classList.add('hidden');
+    sheet.style.animation = '';
+    document.body.style.overflow = '';
+    milesState = null;
+  }, 200);
+}
+
+function setupMilesSheet() {
+  $('logInsights')?.addEventListener('click', e => { if (e.target.closest('#logContext')) openMilesSheet(); });
+  $('milesSheetDone')?.addEventListener('click', closeMilesSheet);
+  $('milesSheetBackdrop')?.addEventListener('click', closeMilesSheet);
+  $('milesSheetBody')?.addEventListener('click', e => {
+    const t = e.target.closest('[data-mm]');
+    if (t) selectMilesCity(t.dataset.mm);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && milesSheetOpen()) closeMilesSheet(); });
 }
 
 function setupInsightsShare() {

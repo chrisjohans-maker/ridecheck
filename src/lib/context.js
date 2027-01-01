@@ -1,6 +1,6 @@
 // "Distance in context" for the Log's insights: a total like 600 mi read as a
 // trip the rider knows, "Chicago → Atlanta", measured from where they ride.
-// Straight-line (great-circle) miles, so the wording says "as the crow flies".
+// Straight-line (great-circle) miles, so the wording says "in a straight line".
 // Pure: the caller passes the rides, known places and the current location.
 import { CITIES } from './cities.js';
 
@@ -44,8 +44,7 @@ export function distanceInContext(totalMi, home, { cities = CITIES, tol = 0.1, m
   const all = cities.map(([name, lat, lon, pop, iso]) => ({ name, pop, iso, d: crowMiles(home, { lat, lon }) }))
     .filter(c => c.d >= minMi);
   if (!all.length) return null;
-  const nearest = all.reduce((a, b) => (b.d < a.d ? b : a));
-  const homeIso = nearest.d < 500 ? nearest.iso : null;
+  const homeIso = homeCountry(all);
   const local = all.filter(c => c.iso === homeIso), abroad = all.filter(c => c.iso !== homeIso && c.pop >= worldPopK);
   const biggest = list => list.length ? list.reduce((a, b) => (b.pop > a.pop ? b : a)) : null;
   const near = (list, target) => biggest(list.filter(c => Math.abs(c.d - target) <= tol * target));
@@ -56,13 +55,78 @@ export function distanceInContext(totalMi, home, { cities = CITIES, tol = 0.1, m
     || null;
 }
 
-// "That's about Chicago → Atlanta, as the crow flies"
+// The rider's country: that of the nearest city, if one is within 500 mi.
+function homeCountry(list) {
+  if (!list.length) return null;
+  const nearest = list.reduce((a, b) => (b.d < a.d ? b : a));
+  return nearest.d < 500 ? nearest.iso : null;
+}
+
+// "That's about Chicago → Atlanta in a straight line"
 export function contextLine(c) {
   if (!c) return '';
   if (c.kind === 'world') {
     return c.times < 1 ? `That's ${Math.round(c.times * 100)}% of the way around the world`
       : `That's ${c.times >= 10 ? Math.round(c.times) : c.times.toFixed(1)}× around the world`;
   }
-  if (c.kind === 'past') return `That's farther than ${c.from} → ${c.to}, as the crow flies`;
-  return `That's about ${c.from} → ${c.to}${c.kind === 'back' ? ' and back' : ''}, as the crow flies`;
+  if (c.kind === 'past') return `That's farther than ${c.from} → ${c.to} in a straight line`;
+  return `That's about ${c.from} → ${c.to}${c.kind === 'back' ? ' and back' : ''} in a straight line`;
+}
+
+// The cities the miles have reached so far, for "Your miles, mapped": a ladder
+// of cities at growing straight-line distances from home, each marked with the
+// ride that took the running total past it. The ladder keeps one city per
+// stretch of distance (no two within `tol` of each other), home-country cities
+// first and then big cities abroad, the biggest winning; `pin` (the city the
+// Insights line names) always makes it, so the map and the line agree. Past
+// the farthest city, laps of the world.
+//   { home, total, reached: [{ name, lat, lon, mi, date, world? }], next: { …, toGo } | null }
+export function milestones(rides, home, { cities = CITIES, pin = null, tol = 0.12, minMi = 25, localPopK = 500, worldPopK = 3000 } = {}) {
+  if (!home) return null;
+  const sorted = (rides || []).filter(e => e && typeof e.date === 'string' && e.distanceMi > 0)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const total = sorted.reduce((s, e) => s + e.distanceMi, 0);
+  const all = cities.map(([name, lat, lon, pop, iso]) => ({ name, lat, lon, pop, iso, d: crowMiles(home, { lat, lon }) }))
+    .filter(c => c.d >= minMi);
+  const homeIso = homeCountry(all);
+  const byPop = (a, b) => b.pop - a.pop;
+  const order = [
+    ...all.filter(c => c.name === pin),
+    ...all.filter(c => c.name !== pin && c.iso === homeIso && c.pop >= localPopK).sort(byPop),
+    ...all.filter(c => c.name !== pin && c.iso !== homeIso && c.pop >= worldPopK).sort(byPop),
+  ];
+  const ladder = [];
+  for (const c of order) {
+    if (!ladder.some(a => Math.abs(a.d - c.d) <= tol * Math.max(a.d, c.d))) ladder.push(c);
+  }
+  ladder.sort((a, b) => a.d - b.d);
+  const stops = ladder.map(c => ({ name: c.name, lat: c.lat, lon: c.lon, mi: c.d }));
+  for (let k = 1; k <= Math.floor(total / EARTH_MI) + 1; k++) {
+    stops.push({ name: k === 1 ? 'Around the world' : `${k} times around the world`, mi: k * EARTH_MI, world: true });
+  }
+  const reached = [];
+  let run = 0, i = 0;
+  for (const e of sorted) {
+    run += e.distanceMi;
+    while (i < stops.length && stops[i].mi <= run) reached.push({ ...stops[i++], date: e.date });
+  }
+  const next = stops[i] ? { ...stops[i], toGo: stops[i].mi - total } : null;
+  return { home, total, reached, next };
+}
+
+// Points along the shortest path over the globe from a to b ({lat, lon}), for
+// drawing the line on a flat map, where long ones curve. [{lat, lon}, …]
+export function greatCircle(a, b, n = 48) {
+  const r = Math.PI / 180;
+  const v = p => [Math.cos(p.lat * r) * Math.cos(p.lon * r), Math.cos(p.lat * r) * Math.sin(p.lon * r), Math.sin(p.lat * r)];
+  const A = v(a), B = v(b);
+  const w = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])));
+  if (w < 1e-9 || Math.PI - w < 1e-6) return [{ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon }];
+  const out = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, s1 = Math.sin((1 - t) * w) / Math.sin(w), s2 = Math.sin(t * w) / Math.sin(w);
+    const x = s1 * A[0] + s2 * B[0], y = s1 * A[1] + s2 * B[1], z = s1 * A[2] + s2 * B[2];
+    out.push({ lat: Math.atan2(z, Math.hypot(x, y)) / r, lon: Math.atan2(y, x) / r });
+  }
+  return out;
 }
