@@ -3774,10 +3774,13 @@ function renderGlanceable(current, hourly, score) {
     return;
   }
 
+  // When today's ride is off (too little daylight left for it, no good window,
+  // rest day), point at tomorrow, the same as after dark, instead of a dead end.
+  const planTomorrow = !indoor && tomorrow && hourly?.time?.length ? '<button class="gl-plan" data-plan-go="' + tomorrow + '">Plan tomorrow \u203a</button>' : '';
   if (score < 20) {
-    el.innerHTML = 'Consider a rest day or ride indoors.' + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = 'Consider a rest day or ride indoors' + (planTomorrow ? ' \u00b7 ' + planTomorrow : '.') + heatWarning + stormWarning + aqiWarning;
   } else if (!timeLead) {
-    el.innerHTML = windowText + ' \u00b7 <span class="gl-kit">' + cap1(kit) + '</span>' + windText + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
+    el.innerHTML = windowText + ' \u00b7 ' + (planTomorrow || '<span class="gl-kit">' + cap1(kit) + '</span>' + windText) + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   } else if (score < 35) {
     el.innerHTML = windowText + ' if you must \u2014 ' + kit + planLink + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   } else {
