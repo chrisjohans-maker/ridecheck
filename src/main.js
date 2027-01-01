@@ -1410,40 +1410,84 @@ function renderGear() {
 }
 
 // ─── RIDE PLAN ────────────────────────────────────────────────
-// Prep plans the hours you'll actually be out (src/lib/plan.js). Pick a day and
-// a start, or take the best window; the kit, water and fuel above follow the
-// ride's start. One plan at a time: the rider's pick is kept until its start
-// hour passes, and then it's today's best window again.
+// Prep plans the hours you'll actually be out (src/lib/plan.js). Looking is not
+// committing: the day and start chips (and "Plan it ›") only change what Prep
+// shows, for this session. "Pin this ride" is the commitment: the pinned ride
+// goes on Today, and once it's over Today asks how it went. A pin lapses when
+// its start hour passes. (Pins saved before pinning was explicit carry no
+// `pinned` flag: they were a rider looking around, so they're dropped.)
 const PLAN_KEY = 'ridecheck_plan', PACK_KEY = 'ridecheck_pack';
 let setupEditorOpen = false;
-function savedPlan() { try { return JSON.parse(localStorage.getItem(PLAN_KEY) || 'null'); } catch { return null; } }
-function setPlan(date, startHour = null) { localStorage.setItem(PLAN_KEY, JSON.stringify({ date, startHour })); }
+let planView = null;   // { date, startHour } the rider is looking at in Prep, this session only
+function savedPlan() {
+  try { const p = JSON.parse(localStorage.getItem(PLAN_KEY) || 'null'); if (p && !p.pinned) { localStorage.removeItem(PLAN_KEY); return null; } return p; } catch { return null; }
+}
+function setPlan(date, startHour) { localStorage.setItem(PLAN_KEY, JSON.stringify({ date, startHour, pinned: true })); }
+function viewPlan(date, startHour = null) { planView = date ? { date, startHour } : null; }
 
-function computePlan() {
+function pinnedSel() {
+  const ln = locationNow(), saved = savedPlan();
+  const p = resolvePlan(saved, { today: ln.date, nowHour: ln.hour });
+  if (saved && !p.picked) localStorage.removeItem(PLAN_KEY);   // lapsed
+  return p.picked ? { date: p.date, startHour: p.startHour } : null;
+}
+
+// The ride for a { date, startHour } selection. `canMove`: with nothing chosen,
+// after today's daylight it plans tomorrow instead.
+function planFor(sel, { canMove = false } = {}) {
   const W = appState.weather;
   if (!W?.hourly?.time?.length || !W.daily?.time?.length) return null;
   const H = W.hourly, D = W.daily, ln = locationNow();
-  const saved = savedPlan();
-  const p = resolvePlan(saved, { today: ln.date, nowHour: ln.hour });
-  if (saved && !p.picked) localStorage.removeItem(PLAN_KEY);   // lapsed
   const mins = rideMins();
   const opts = date => { const di = D.time.indexOf(date); return { date, sunrise: D.sunrise?.[di], sunset: D.sunset?.[di], mins, ...(date === ln.date ? { fromHour: ln.hour + 1, nowF: ln.hourF } : {}) }; };
-  let date = D.time.includes(p.date) ? p.date : D.time[0];
+  let date = D.time.includes(sel.date) ? sel.date : D.time[0];
   let best = bestRideWindow(H, opts(date));
-  if (!best && !p.picked && D.time[1]) { date = D.time[1]; best = bestRideWindow(H, opts(date)); }   // today's daylight is gone: plan tomorrow
+  if (!best && canMove && D.time[1]) { date = D.time[1]; best = bestRideWindow(H, opts(date)); }
   const di = D.time.indexOf(date);
-  if (!best) return { date, di, picked: p.picked, none: true };
+  if (!best) return { date, di, none: true };
   const starts = best.fits ? rideStarts(H, opts(date)) : [];
-  const w = (p.startHour != null && starts.find(s => s.startHour === p.startHour)) || best;
-  const plan = { date, di, picked: p.picked, w, best, starts, mins, sunset: D.sunset?.[di],
+  const w = (sel.startHour != null && starts.find(s => s.startHour === sel.startHour)) || best;
+  return { date, di, w, best, starts, mins, sunset: D.sunset?.[di],
     rows: planRows(H, w), verdict: planVerdict(H, w), wet: wetAround(H, w) };
-  if (p.picked) {
-    // On the day, a "best window" pick is pinned to its start, so the ride can
-    // start and finish (it would otherwise slide forward every hour).
-    if (date === ln.date && p.startHour == null && w.fits) setPlan(date, w.startHour);
-    keepRideSnapshot(plan);
-  }
+}
+
+// What Prep shows: what the rider is looking at, else the pinned ride, else the
+// best window. `pinned` when it is the pinned ride; `pinnedSel` names the pin.
+function computePlan() {
+  const D = appState.weather?.daily;
+  if (!D?.time?.length) return null;
+  const ln = locationNow(), pin = pinnedSel();
+  if (planView && (!D.time.includes(planView.date) || planView.date < ln.date
+    || (planView.date === ln.date && planView.startHour != null && planView.startHour <= ln.hour))) planView = null;
+  const plan = planFor(planView || pin || { date: ln.date, startHour: null }, { canMove: !planView && !pin });
+  if (!plan) return null;
+  plan.pinnedSel = pin;
+  plan.pinned = !!(pin && plan.w && plan.date === pin.date && (pin.startHour == null || pin.startHour === plan.w.startHour));
+  if (plan.pinned) keepRideSnapshot(plan);
   return plan;
+}
+
+// The pinned ride, for Today.
+function pinnedPlan() {
+  const pin = pinnedSel();
+  const plan = pin ? planFor(pin) : null;
+  if (!plan?.w) return null;
+  plan.pinned = true;
+  keepRideSnapshot(plan);
+  return plan;
+}
+function pinPlan(plan) {
+  setPlan(plan.date, plan.w.startHour);
+  viewPlan(null);
+  keepRideSnapshot(plan);
+  showToast(`\u{1F4CC} Pinned: ${planDayLabel(plan.date)} ${fmtClock(plan.w.start)} \u2013 ${fmtClock(plan.w.finish)}`);
+}
+function unpinPlan() {
+  const pin = pinnedSel();
+  localStorage.removeItem(PLAN_KEY);
+  // Forget the ride it would have asked about, unless that ride has started.
+  const snap = getRideSnapshot();
+  if (pin && snap && snap.date === pin.date && snap.start > locationWall()) localStorage.removeItem(RIDE_KEY);
 }
 
 // ─── AFTER THE RIDE ───────────────────────────────────────────
@@ -1451,7 +1495,9 @@ function computePlan() {
 // by, Today asks how it went — one tap logs it with the plan's distance, time
 // and conditions (or, for a ride Strava already synced, just sets the feel).
 const RIDE_KEY = 'ridecheck_ride';
-function getRideSnapshot() { try { return JSON.parse(localStorage.getItem(RIDE_KEY) || 'null'); } catch { return null; } }
+function getRideSnapshot() {
+  try { const s = JSON.parse(localStorage.getItem(RIDE_KEY) || 'null'); return s?.pinned ? s : null; } catch { return null; }
+}
 function keepRideSnapshot(plan) {
   const prev = getRideSnapshot();
   const snap = rideSnapshot(plan.w, {
@@ -1460,7 +1506,7 @@ function keepRideSnapshot(plan) {
     startRow: plan.rows[0],
   });
   if (prev?.start === snap.start && prev.answered) snap.answered = prev.answered;
-  localStorage.setItem(RIDE_KEY, JSON.stringify(snap));
+  localStorage.setItem(RIDE_KEY, JSON.stringify({ ...snap, pinned: true }));
 }
 function locationWall() {
   const ln = locationNow(), m = Math.round((ln.hourF - ln.hour) * 60);
@@ -1541,6 +1587,14 @@ function setupAfterRide() {
     if (a.dataset.ar === 'skip') { answerRide('skipped'); return renderAfterRide(); }
     if (a.dataset.ar === 'edit') { answerRide('edit'); renderAfterRide(); openLogSheet(); }
   });
+  // "Not riding? Take it off Today" on the under-way line.
+  document.addEventListener('click', e => {
+    if (!e.target.closest('[data-ride-skip]')) return;
+    answerRide('skipped');
+    localStorage.removeItem(PLAN_KEY);
+    showToast('Taken off Today');
+    refreshPlan();
+  });
 }
 
 const fmtClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -1592,6 +1646,16 @@ function getPack(key) {
   try { const p = JSON.parse(localStorage.getItem(PACK_KEY) || 'null'); return p?.key === key ? (p.done || {}) : {}; } catch { return {}; }
 }
 
+// Pinning is the one commitment on this screen, so it gets the one primary
+// button; pinned, it turns into a quiet "Pinned to Today · Unpin".
+function pinRow(plan) {
+  if (plan.pinned) return '<div class="rp-pin on"><span>\u{1F4CC} Pinned to the Today tab</span><button class="rp-link" id="rpUnpin">Unpin</button></div>';
+  const pin = plan.pinnedSel;
+  const other = pin ? `${planDayLabel(pin.date)}${pin.startHour != null ? ' ' + fmtHourOnly(`${pin.date}T${String(pin.startHour).padStart(2, '0')}:00`) : ''}` : '';
+  return `<button class="rp-plan-btn" id="rpPin">\u{1F4CC} Pin this ride${pin ? ' instead' : ''}</button>
+    <div class="rp-pin-note">${pin ? `Replaces your pinned ride (${escHtml(other)})` : 'Puts it on the Today tab, and asks how it went after'}</div>`;
+}
+
 function renderRidePlan(plan, items) {
   const el = $('ridePlan');
   const editor = $('setupEditor');
@@ -1636,6 +1700,7 @@ function renderRidePlan(plan, items) {
       ${startChips}
       ${w.fits ? '' : `<div class="rp-warn">🔦 Not enough daylight for ${escHtml(rideDistLabel())}. This is the longest ride that finishes before dark (sunset ${fmtClock(plan.sunset)}): shorten it or bring lights.</div>`}
       ${setupRow}
+      ${pinRow(plan)}
     </div>`;
 
   const vColor = v.caution ? 'var(--band-caution)' : bandColor(v.sev);
@@ -1716,9 +1781,11 @@ function refreshPlan(hero = true) {
 function setupRidePlan() {
   $('tabGear')?.addEventListener('click', e => {
     const day = e.target.closest('[data-plan-date]');
-    if (day) { setPlan(day.dataset.planDate, null); return refreshPlan(); }
+    if (day) { viewPlan(day.dataset.planDate, null); return refreshPlan(false); }
     const st = e.target.closest('[data-plan-start]');
-    if (st) { const p = computePlan(); if (p) setPlan(p.date, +st.dataset.planStart); return refreshPlan(); }
+    if (st) { const p = computePlan(); if (p) viewPlan(p.date, +st.dataset.planStart); return refreshPlan(false); }
+    if (e.target.closest('#rpPin')) { const p = computePlan(); if (p?.w) pinPlan(p); if (navigator.vibrate) navigator.vibrate(10); return refreshPlan(); }
+    if (e.target.closest('#rpUnpin')) { unpinPlan(); showToast('Unpinned'); return refreshPlan(); }
     if (e.target.closest('#rpEdit')) { setupEditorOpen = !setupEditorOpen; return refreshPlan(false); }
     const it = e.target.closest('[data-pack]');
     if (it) {
@@ -1730,13 +1797,14 @@ function setupRidePlan() {
       return refreshPlan(false);
     }
   });
-  // "Plan it ›" on the hero, "Plan this ride" on a day sheet, "Your ride …" on the hero.
+  // "Plan it ›" on the hero, "Plan this ride" on a day sheet, "Your ride …" on the
+  // hero: open Prep on that day (or on the pinned ride) without pinning anything.
   document.addEventListener('click', e => {
     const go = e.target.closest('[data-plan-go]');
     if (!go) return;
     e.preventDefault();
     if (isIndoorSetup()) switchToOutdoorBike();
-    if (go.dataset.planGo !== 'keep') setPlan(go.dataset.planGo, null);
+    viewPlan(go.dataset.planGo === 'keep' ? null : go.dataset.planGo, null);
     if (!$('forecastDayOverlay')?.classList.contains('hidden')) closeForecastDayDetail();
     document.querySelector('.nav-item[data-tab="tabGear"]')?.click();
     refreshPlan();
@@ -3791,11 +3859,12 @@ function renderGlanceable(current, hourly, score) {
     const ahead = !w ? 'Dry to the finish'
       : w.from.slice(0, 13) <= locationWall().slice(0, 13) ? `${WET_WORD[w.kind]} now`
       : `${WET_WORD[w.kind]} from ${fmtHourOnly(w.from)}`;
-    el.innerHTML = '<div class="gl-plan-line" style="cursor:default">\u{1F4CC} Your ride is under way \u00b7 back by <span class="gl-time">' + fmtClock(riding.finish) + '</span> \u00b7 <b style="color:' + (w ? 'var(--band-caution)' : 'var(--band-great)') + '">' + escHtml(ahead) + '</b></div>' + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = '<div class="gl-plan-line" style="cursor:default">\u{1F4CC} Your ride is under way \u00b7 back by <span class="gl-time">' + fmtClock(riding.finish) + '</span> \u00b7 <b style="color:' + (w ? 'var(--band-caution)' : 'var(--band-great)') + '">' + escHtml(ahead) + '</b></div>'
+      + '<div class="gl-indoor">Not riding? <button class="gl-plan" data-ride-skip>Take it off Today \u203a</button></div>' + heatWarning + stormWarning + aqiWarning;
     return;
   }
-  const plan = indoor ? null : computePlan();
-  if (plan?.picked && plan.w) {
+  const plan = indoor ? null : pinnedPlan();
+  if (plan) {
     const pv = plan.verdict;
     const pc = pv.caution ? 'var(--band-caution)' : bandColor(pv.sev);
     const pt = pv.caution ? `Ride with caution: ${pv.caution.label}` : verdictText(pv);
