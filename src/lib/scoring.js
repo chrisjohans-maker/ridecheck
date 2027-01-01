@@ -10,6 +10,7 @@
 import { SNOW_CODES } from './weather-codes.js';
 
 const PRECIP_CODES = [51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99, ...SNOW_CODES];
+export const RAIN_CAP = 74; // top of the Rideable band
 
 // Dew point (°F) from air temp (°F) and relative humidity (%), Magnus formula.
 export function dewPointF(airF, rh) {
@@ -148,6 +149,14 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
   // ── UV
   if (uv >= 8)      add(-8, `Very high UV (${uv}) — sunscreen essential`, 'warn', 'sun');
   else if (uv >= 6) add(-3, `High UV (${uv})`, 'warn', 'sun');
+
+  // ── RAIN CAP. Riding in the rain can be fine with the right kit, but it's
+  // never a "Great day to ride" (62°F light rain used to score 88 because
+  // drizzle only costs 12). Rain falling, or a better-than-even chance of it,
+  // tops the hour out at Rideable — the same way full layers do on the cold side.
+  if ((PRECIP_CODES.includes(code) || pop > 50) && 100 + d > RAIN_CAP) {
+    add(RAIN_CAP - (100 + d), null, null, 'rain');
+  }
 
   return { delta: d, factors, cats, feelsOnBike: feel, dewPoint: dp };
 }
