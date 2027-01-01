@@ -1518,7 +1518,7 @@ function logPlannedRide(feel) {
   if (typeof renderWeeklyGoal === 'function') renderWeeklyGoal();
   renderRecoveryCard(entry);
   const streak = calcStreak(getRideLog());
-  showToast(`Ride logged${streak > 1 ? ` · 🔥 ${streak} weeks in a row` : ''}`);
+  showToast(`Ride logged${streak > 1 ? ` · 🔥 ${streak}-week streak` : ''}`);
   renderAfterRide();
 }
 
@@ -2663,8 +2663,8 @@ function renderLogStats() {
       <div class="log-stat-label">this month</div>
     </div>
     <div class="log-stat">
-      <div class="log-stat-val">${streak > 0 ? '🔥 ' + streak + 'd' : '—'}</div>
-      <div class="log-stat-label">streak</div>
+      <div class="log-stat-val">${streak > 0 ? '🔥 ' + streak : '—'}</div>
+      <div class="log-stat-label">day streak</div>
     </div>
   `;
 }
@@ -3796,7 +3796,7 @@ function renderWeeklyGoal() {
       ${exceeded 
         ? '<span class="weekly-goal-hit">\u2714 Goal hit</span>' 
         : `<span class="weekly-goal-of">of ${goalDisplay} ${unit}</span>`}
-      ${streak > 1 ? `<span class="weekly-goal-streak">\u{1F525} ${streak}wk</span>` : ''}
+      ${streak > 1 ? `<span class="weekly-goal-streak" title="Weeks in a row with a ride">\u{1F525} ${streak}-week streak</span>` : ''}
       <button class="weekly-goal-edit" id="weeklyGoalEdit">\u270E</button>
     </div>
     <div class="weekly-goal-bar">
