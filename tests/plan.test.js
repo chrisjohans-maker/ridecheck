@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey } from '../src/lib/plan.js';
+import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide } from '../src/lib/plan.js';
 import { bestRideWindow, rideStarts } from '../src/lib/window.js';
 
 const D = '2027-01-06';
@@ -108,4 +108,40 @@ describe('rideStarts', () => {
     expect(s.every(x => x.fits)).toBe(true);
   });
   it('respects fromHour', () => expect(rideStarts(day(), { ...sun, mins: 60, fromHour: 12 })[0].startHour).toBe(12));
+});
+
+describe('after the ride', () => {
+  const w = { start: `${D}T12:00`, finish: `${D}T13:53`, mins: 113 };
+  const snap = rideSnapshot(w, { verdictText: 'Rideable with thermal prep', setup: { bikeType: 'road', rideType: 'road', distanceMi: 30, unit: 'mi', intensity: 'moderate' }, startRow: { air: 42, code: 3 } });
+
+  it('snapshots the ride', () => {
+    expect(snap).toMatchObject({ date: D, start: `${D}T12:00`, finish: `${D}T13:53`, mins: 113, distanceMi: 30, verdict: 'Rideable with thermal prep', tempF: 42, code: 3 });
+  });
+
+  it('asks only after the finish, for 36 hours', () => {
+    expect(ridePrompt(snap, [], `${D}T13:30`)).toBeNull();
+    expect(ridePrompt(snap, [], `${D}T14:00`)).toEqual({ snap, entry: null });
+    expect(ridePrompt(snap, [], '2027-01-07T20:00')).not.toBeNull();
+    expect(ridePrompt(snap, [], '2027-01-08T02:00')).toBeNull();
+  });
+
+  it('stays quiet once answered or already logged with a feel', () => {
+    expect(ridePrompt({ ...snap, answered: 'skipped' }, [], `${D}T15:00`)).toBeNull();
+    expect(ridePrompt(snap, [{ date: `${D}T14:10:00`, feel: 'good' }], `${D}T15:00`)).toBeNull();
+  });
+
+  it('asks only for the feel when a synced ride has none', () => {
+    const strava = { id: 9, date: `${D}T12:04:00`, feel: null, source: 'strava' };
+    expect(ridePrompt(snap, [strava], `${D}T15:00`)).toEqual({ snap, entry: strava });
+  });
+
+  it('a morning ride before the planned one does not count', () => {
+    expect(ridePrompt(snap, [{ date: `${D}T07:30:00`, feel: 'good' }], `${D}T15:00`)).toEqual({ snap, entry: null });
+  });
+
+  it('builds a log entry like a manual one', () => {
+    const e = logEntryFromRide(snap, 'great', { id: 1, location: 'Chicago', icon: '☁️', label: 'Overcast' });
+    expect(e).toMatchObject({ id: 1, date: `${D}T12:00:00`, distanceMi: 30, distanceVal: 30, distanceUnit: 'mi', durationMins: 113, feel: 'great', rideType: 'road', tempF: 42, weatherIcon: '☁️', source: 'plan' });
+    expect(logEntryFromRide({ ...snap, unit: 'km' }, 'good', { id: 2 }).distanceVal).toBe(48.3);
+  });
 });
