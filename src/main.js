@@ -4851,22 +4851,11 @@ function renderWeekForecast(daily) {
       bestWindowStart = rideWin ? Math.max(0, hourRuns.findIndex(w => w.i === rideWin.startIdx)) : 0;
       score = rideWin ? rideWin.score : 0;
       
-      // Hazard penalties — dangerous conditions anywhere in the day
-      let hasStorms = false, hasExtremeHeat = false, hasSnow = false;
-      hourly.time.forEach((ht, hi) => {
-        if (!ht.startsWith(dayStr)) return;
-        const hour = new Date(ht).getHours();
-        if (!rideHour(hour)) return;
-        const codeH = hourly.weather_code[hi] ?? 0;
-        const flH = hourly.apparent_temperature?.[hi] ?? hourly.temperature_2m[hi];
-        if ([95,96,99].includes(codeH)) hasStorms = true;
-        if (SNOW_CODES.includes(codeH)) hasSnow = true;
-        if (flH > 95) hasExtremeHeat = true;
-      });
-      
-      if (hasStorms) score -= 15;
-      if (hasSnow) score -= 15;
-      if (hasExtremeHeat && !hasStorms) score -= 10;
+      // No day-wide hazard penalty: storms, snow or heat inside the window are
+      // already scored hour by hour, and outside it the ride misses them. It
+      // used to take 15 off for snow at 4 PM, so the card said "Not a riding
+      // day" for a noon ride the plan called Tough. The card now says when the
+      // ride dodges them ("before snow", "before the heat").
 
       // ── VERDICT BAND for the best window: what it costs (cats) and what's
       // dangerous in it (hazards). Ice counts wet roads from earlier that day.
@@ -4887,22 +4876,14 @@ function renderWeekForecast(daily) {
           if (wetRide.every(w => w.i < startIdx)) precipNote = `after ${kind}`;
           else if (wetRide.every(w => w.i > endIdx)) precipNote = `before ${kind}`;
         }
+        // Dangerous heat (feels over 95°F) outside the window, same idea.
+        const hotRide = hourRuns.filter(w => (w.i < startIdx || w.i > endIdx) && w.input.fl > 95);
+        const heatNote = !hotRide.length ? ''
+          : hotRide.every(w => w.i > endIdx) ? 'before the heat'
+          : hotRide.every(w => w.i < startIdx) ? 'after the heat' : '';
+        precipNote = [precipNote, heatNote].filter(Boolean).join(', ');
       }
-      
-      // Determine best window timing for verdict
-      const windowStartHour = hourRuns[bestWindowStart]?.hour ?? 12; // scored hours start at sunrise, not 5 AM
-      const isMorning = windowStartHour < 11;
-      const isAfternoon = windowStartHour >= 12 && windowStartHour < 17;
-      const isEvening = windowStartHour >= 17;
-      const isAllDay = hourScores.length > 0 && Math.min(...hourScores) >= 50;
-      
-      // Store timing hint on the day object for verdict display
-      if (isAllDay) {
-        // no timing restriction needed
-      } else if (hasStorms || hasExtremeHeat || hasSnow) {
-        // hazards exist — timing matters
-      }
-      
+
     } else {
       // Fallback to daily data if no hourly available
       score = 50;
