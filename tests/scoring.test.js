@@ -35,7 +35,8 @@ describe('weatherPenalty — freezing rain regression', () => {
     expect(weatherPenalty({ code: 95 })).toBe(-50);
   });
   it('plain rain (63) is only -25 — proving 66 is not treated as plain rain', () => {
-    expect(weatherPenalty({ code: 63 })).toBe(-25);
+    // 12 mph wind (−5) keeps the hour under the rain cap so the −25 shows alone
+    expect(weatherPenalty({ code: 63, wind: 12 })).toBe(-30);
   });
   it('rain-probability is skipped when a precip code is already set', () => {
     // code 66 is in the exclusion list, so pop must not add on top
@@ -181,5 +182,27 @@ describe('snow', () => {
   it('snow near freezing warns about icy patches', () => {
     const r = scoreHour({ airTemp: 34, fl: 28, wind: 5, code: 85 });
     expect(r.factors.map(f => f.text)).toContain('Near freezing and wet — icy patches possible');
+  });
+});
+
+import { RAIN_CAP } from '../src/lib/scoring.js';
+describe('rain cap — rain is never a "Great day to ride"', () => {
+  const score = x => 100 + weatherPenalty(x);
+  it('62°F light rain tops out at Rideable (was 88)', () => {
+    const x = { airTemp: 62, fl: 62, humid: 90, wind: 8, gusts: 14, code: 61, pop: 85, uv: 1 };
+    expect(score(x)).toBe(RAIN_CAP);
+    expect(scoreHour(x).cats.rain).toBe(26);               // 12 for the drizzle + 14 from the cap
+  });
+  it('a better-than-even chance of rain is capped too', () => {
+    expect(score({ airTemp: 66, fl: 66, humid: 50, code: 2, pop: 60 })).toBe(RAIN_CAP);
+    expect(score({ airTemp: 66, fl: 66, humid: 50, code: 2, pop: 40 })).toBe(92);   // 40%: −8, not capped
+  });
+  it('never raises a score that is already below the cap', () => {
+    const x = { airTemp: 45, fl: 40, wind: 14, code: 63 };
+    expect(scoreHour(x).cats.rain).toBe(25);
+    expect(score(x)).toBeLessThan(RAIN_CAP);
+  });
+  it('dry hours are untouched', () => {
+    expect(score({ airTemp: 66, fl: 66, humid: 45, wind: 5, code: 0 })).toBe(102);
   });
 });
