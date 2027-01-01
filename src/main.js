@@ -771,7 +771,6 @@ async function runCheckFromGeo(geo) {
       updateTimestamp();
     }
     renderAll();
-    loadTrailsAndShops(geo);
   } catch (err) {
     console.error(err);
     hideLoading();
@@ -818,10 +817,6 @@ async function geocodeFreeText(query) {
 // runCheck: used by saved locations + auto-load (accepts postal or city string)
 async function runCheck(query) {
   return runCheckFromQuery(query);
-}
-
-function loadTrailsAndShops(geo) {
-  renderTrailsTab(geo);
 }
 
 // ─── BEST WINDOW ──────────────────────────────────────────────
@@ -1221,125 +1216,6 @@ async function fetchElevation(lat, lon) {
     const data = await res.json();
     return data.elevation?.[0] ?? null;
   } catch { return null; }
-}
-
-// ─── TRAILS TAB ──────────────────────────────────────────────
-function renderTrailsTab(geo) {
-  const lat  = geo.lat.toFixed(5);
-  const lon  = geo.lon.toFixed(5);
-  const city = encodeURIComponent(geo.city || geo.label);
-
-  // Condition-aware header
-  const current = appState.weather?.current;
-  const wmo     = current ? (WMO_CODES[current.weather_code] || {}) : {};
-  const trailStatus = !current ? null
-    : wmo.rain || SNOW_CODES.includes(current.weather_code)
-      ? { icon:'⚠️', msg:'Wet conditions — trails may be slippery. Check surfaces before heading out.', bad:true }
-    : (current.temperature_2m ?? current.apparent_temperature) <= 32 // ice follows air temp, not wind chill
-      ? { icon:'🧊', msg:'Below freezing — watch for ice on paths and shaded sections.', bad:true }
-    : current.wind_speed_10m > 25
-      ? { icon:'💨', msg:`Strong winds (${Math.round(current.wind_speed_10m)} mph) — exposed routes will be tough.`, bad:false }
-    : current.apparent_temperature >= 55 && current.apparent_temperature <= 82
-      ? { icon:'✅', msg:'Good conditions for most surfaces. Enjoy the ride.', bad:false }
-    : null;
-
-  // Categorised links — best URL formats verified
-  const categories = [
-    {
-      label: '🗺️ Find routes',
-      links: [
-        {
-          name: 'Komoot',
-          desc: 'Curated routes with elevation, surface type and community reviews',
-          url: `https://www.komoot.com/discover/cycling/@${lat},${lon},13z`,
-          color: '#6CC04A',
-          icon: '🗺️',
-        },
-        {
-          name: 'RideWithGPS',
-          desc: 'Route library with turn-by-turn directions and elevation profiles',
-          url: `https://ridewithgps.com/find/routes?start_lat=${lat}&start_lng=${lon}&search_radius=20`,
-          color: '#F7971C',
-          icon: '📍',
-        },
-        {
-          name: 'Strava Heatmap',
-          desc: 'Global heatmap of where cyclists ride most — best indicator of quality local routes',
-          url: `https://www.strava.com/maps/global-heatmap?sport=Ride&style=hot#13/${lat}/${lon}`,
-          color: '#FC4C02',
-          icon: '🔥',
-        },
-      ],
-    },
-    {
-      label: '🛤️ Trail & path maps',
-      links: [
-        {
-          name: 'OpenCycleMap',
-          desc: 'Dedicated cycling map — bike lanes, paths, trails and elevation contours',
-          url: `https://www.opencyclemap.org/?zoom=13&lat=${lat}&lon=${lon}&layers=B0000`,
-          color: '#0057A8',
-          icon: '🚲',
-        },
-        {
-          name: 'OSM Cycling Layer',
-          desc: 'OpenStreetMap cycling overlay — detailed surfaces and designations worldwide',
-          url: `https://www.openstreetmap.org/#map=13/${lat}/${lon}&layers=C`,
-          color: '#7EBC6F',
-          icon: '🌍',
-        },
-        {
-          name: 'Trailforks',
-          desc: 'Mountain bike trail database with conditions, ratings and flow trails',
-          url: `https://www.trailforks.com/region/discover/?lat=${lat}&lon=${lon}`,
-          color: '#E8630A',
-          icon: '⛰️',
-        },
-      ],
-    },
-    {
-      label: '🔧 Bike shops & services',
-      links: [
-        {
-          name: 'Google Maps — Bike shops',
-          desc: 'Find nearby shops for repairs, tubes and emergency stops',
-          url: `https://www.google.com/maps/search/bike+shop/@${lat},${lon},14z`,
-          color: '#4285F4',
-          icon: '🛠️',
-        },
-        {
-          name: 'Google Maps — Bike rentals',
-          desc: 'Find bike hire if you are travelling without your own',
-          url: `https://www.google.com/maps/search/bike+rental/@${lat},${lon},14z`,
-          color: '#34A853',
-          icon: '🚴',
-        },
-      ],
-    },
-  ];
-
-  const statusHtml = trailStatus ? `
-    <div class="trail-status ${trailStatus.bad ? 'trail-status-bad' : 'trail-status-ok'}">
-      <span class="trail-status-icon">${trailStatus.icon}</span>
-      <span>${escHtml(trailStatus.msg)}</span>
-    </div>
-  ` : '';
-
-  $('externalLinks').innerHTML = statusHtml + categories.map(cat => `
-    <div class="ext-category">
-      <div class="ext-category-label">${cat.label}</div>
-      ${cat.links.map(l => `
-        <a class="ext-link-card" href="${l.url}" target="_blank" rel="noopener">
-          <div class="ext-link-icon" style="background:${l.color}18;color:${l.color}">${l.icon}</div>
-          <div class="ext-link-info">
-            <div class="ext-link-name">${escHtml(l.name)}</div>
-            <div class="ext-link-desc">${escHtml(l.desc)}</div>
-          </div>
-          <div class="ext-link-arrow">→</div>
-        </a>
-      `).join('')}
-    </div>
-  `).join('');
 }
 
 // ─── GEAR TAB ─────────────────────────────────────────────────
