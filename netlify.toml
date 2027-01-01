@@ -3,6 +3,13 @@
   publish = "dist"
   functions = "netlify/functions"
 
+# Short globe links, /r/<id>: the /r/ page reads the id from its path
+# (src/share.js). Files under /r/ (the page itself, og.png) are served as-is.
+[[redirects]]
+  from = "/r/*"
+  to = "/r/index.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]

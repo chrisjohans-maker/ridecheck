@@ -1,9 +1,11 @@
 // The link in "Text these insights" that opens the rider's globe for the
 // person they text (the /r/ page). Pure.
 //
-// Everything the page needs travels in the link, after the "#": browsers
-// never send that part to a server, and link previews fetch the page
-// without it, so nothing is uploaded or stored anywhere. What it carries:
+// The data goes one of two ways. Normally the app keeps it on RideCheck's
+// server (netlify/functions/reach.mjs) and texts a short link, /r/<id>: a
+// thousand-character link reads as junk in a text. With no connection, the
+// data travels in the link itself, after the "#", which browsers never send
+// to a server. Either way it's the same data:
 //   - home: the city name and its position rounded to 0.1° (about 10 km)
 //   - the period shown (e.g. "2026"), the distance unit, and the Insights
 //     line's trip (so the page says what the text said)
@@ -51,6 +53,16 @@ export function encodeReach({ home, rides, scope, unit, trip }) {
 }
 
 export const reachUrl = (origin, fragment) => `${origin.replace(/\/$/, '')}/r/#${fragment}`;
+
+// The short form: /r/<id>, the id from netlify/functions/reach.mjs.
+const REACH_ID = /^[0-9A-Za-z]{8,12}$/;
+export const isReachId = id => typeof id === 'string' && REACH_ID.test(id);
+export const shortReachUrl = (origin, id) => `${origin.replace(/\/$/, '')}/r/${id}`;
+// The id in a /r/<id> path, or null (the long form's path is plain /r/).
+export function reachIdFromPath(pathname) {
+  const m = /^\/r\/([^/]+)\/?$/.exec(String(pathname || ''));
+  return m && isReachId(m[1]) ? m[1] : null;
+}
 
 // ← { home, rides: [{ date, distanceMi }], scope, unit, trip } or null for
 // anything malformed (the fragment is whatever someone pasted).
