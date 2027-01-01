@@ -16,7 +16,7 @@ import { weatherSvg, uiIcon } from './lib/weather-icons.js';
 import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
 import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
-import { mergeHourlyNWS } from './lib/weather-merge.js';
+import { withNBM } from './lib/weather-merge.js';
 import { buildGearList } from './lib/gear.js';
 import html2canvas from 'html2canvas-pro';
 
@@ -685,81 +685,51 @@ async function runCheckFromGeo(geo) {
   try {
     $('postalInput').value = geo.city || geo.label;
 
-    const [weather, airQuality, elevationM] = await Promise.all([
+    const isUS = geo.lat >= 24 && geo.lat <= 50 && geo.lon >= -125 && geo.lon <= -66;
+    const [weather, airQuality, elevationM, nbm] = await Promise.all([
       fetchWeather(geo.lat, geo.lon),
       fetchAirQuality(geo.lat, geo.lon),
       fetchElevation(geo.lat, geo.lon),
+      isUS ? fetchNBM(geo.lat, geo.lon) : null,
     ]);
     if (!isCurrent()) return; // superseded by a newer check
     appState.geo = geo;
-    appState.weather    = weather;
+    // US: NOAA's blend (NBM) for temperature / feels-like / humidity from
+    // tomorrow on — measured better for the week view (see weather-merge.js).
+    appState.weather    = withNBM(weather, nbm, weather.daily?.time?.[0]);
     appState._lastFetchTime = Date.now();
     appState.airQuality = airQuality;
     appState.elevationM = elevationM;
 
-    // Override forecast with NWS data for US locations (more accurate)
-    const isUS = geo.lat >= 24 && geo.lat <= 50 && geo.lon >= -125 && geo.lon <= -66;
+    // NWS (US only) now supplies just the DAILY summary — the week's icons and
+    // air-temp hi/lo. Its hourly feed is no longer overlaid: weather comes as
+    // text ("Chance Rain" read as rain falling, thunder dropped from "Chance
+    // Showers And Thunderstorms"), wind as a range's top number, and no gusts.
+    // Its current-hour override is gone too: Open-Meteo's own current
+    // conditions had the lower temperature error for "right now".
     if (isUS) {
       try {
         const nws = await fetchNWSForecast(geo.lat, geo.lon);
         if (!isCurrent()) return; // superseded while waiting on NWS
         if (nws) {
-          // Keep Open-Meteo current conditions + sunrise/sunset + UV
-          // Override hourly and daily with NWS data
-          const omSunrise = weather.daily?.sunrise;
-          const omSunset = weather.daily?.sunset;
-          const omUVMax = weather.daily?.uv_index_max;
-          const omApparentMax = weather.daily?.apparent_temperature_max;
-          const omApparentMin = weather.daily?.apparent_temperature_min;
+          // Keep Open-Meteo sunrise/sunset, UV and (NBM-adjusted) feels-like
+          const omSunrise = appState.weather.daily?.sunrise;
+          const omSunset = appState.weather.daily?.sunset;
+          const omUVMax = appState.weather.daily?.uv_index_max;
+          const omApparentMax = appState.weather.daily?.apparent_temperature_max;
+          const omApparentMin = appState.weather.daily?.apparent_temperature_min;
 
-          // Time-aligned merge, NOT a blind overwrite. NWS hourly starts at the
-          // current hour, so a plain spread would (a) drop today's earlier hours —
-          // tapping "Today" showed a partial day — and (b) leave uv_index on
-          // Open-Meteo's midnight-based axis, misaligned with every NWS array.
-          // Keep OM's full-day time axis and overlay NWS values where the hour exists.
-          appState.weather.hourly = mergeHourlyNWS(appState.weather.hourly, nws.hourly);
           appState.weather.daily = { ...appState.weather.daily, ...nws.daily };
 
-          // Restore Open-Meteo fields NWS doesn't provide
           if (omSunrise) appState.weather.daily.sunrise = omSunrise;
           if (omSunset) appState.weather.daily.sunset = omSunset;
           if (omUVMax) appState.weather.daily.uv_index_max = omUVMax;
           // NWS daily has no real feels-like — fetchNWSForecast() fills
           // apparent_temperature_max/min with a copy of temperature_2m_max/min.
-          // Keep Open-Meteo's real wind/humidity-adjusted values instead.
           if (omApparentMax) appState.weather.daily.apparent_temperature_max = omApparentMax;
           if (omApparentMin) appState.weather.daily.apparent_temperature_min = omApparentMin;
-          
-          console.log('NWS forecast data merged successfully');
-          // Also override current weather code with NWS current hour data
-          const nowHour = locationNow().hour; // NWS times are location-local, so use location hour
-          const nwsHourIdx = nws.hourly.time.findIndex(t => {
-            const h = parseInt(t.split('T')[1]);
-            return h === nowHour;
-          });
-          if (nwsHourIdx >= 0) {
-            appState.weather.current.weather_code = nws.hourly.weather_code[nwsHourIdx];
-            // Also update current temp from NWS if available. NOT apparent_temperature —
-            // NWS's hourly feed has no real feels-like here (fetchNWSForecast copies temp
-            // into it as a placeholder), so overwriting would clobber Open-Meteo's real
-            // wind/humidity-adjusted feels-like with plain air temp. Keep Open-Meteo's value.
-            // Use != null so legitimate zeros (0°F, calm wind, due-north 0°, 0% humidity) aren't dropped
-            if (nws.hourly.temperature_2m[nwsHourIdx] != null) {
-              appState.weather.current.temperature_2m = nws.hourly.temperature_2m[nwsHourIdx];
-            }
-            if (nws.hourly.wind_speed_10m[nwsHourIdx] != null) {
-              appState.weather.current.wind_speed_10m = nws.hourly.wind_speed_10m[nwsHourIdx];
-            }
-            if (nws.hourly.relative_humidity_2m[nwsHourIdx] != null) {
-              appState.weather.current.relative_humidity_2m = nws.hourly.relative_humidity_2m[nwsHourIdx];
-            }
-            if (nws.hourly.wind_direction_10m[nwsHourIdx] != null) {
-              appState.weather.current.wind_direction_10m = nws.hourly.wind_direction_10m[nwsHourIdx];
-            }
-            console.log('NWS current hour override applied');
-          }
         }
-      } catch(e) { console.warn('NWS merge failed:', e); }
+      } catch(e) { console.warn('NWS daily failed:', e); }
     }
 
     if (!isCurrent()) return; // superseded — let the newer check own the UI
@@ -1122,16 +1092,6 @@ async function fetchNWSForecast(lat, lon) {
     const periods = hd.properties?.periods;
     if (!periods?.length) return null;
 
-    const time=[],temp=[],wc=[],pop=[],ws=[],wd=[],rh=[];
-    periods.forEach(p => {
-      // startTime is offset-aware (e.g. ...T23:00:00-05:00); slice the location-local wall clock directly
-      time.push(p.startTime.slice(0,13)+':00:00');
-      temp.push(p.temperature); wc.push(nwsTextToWMO(p.shortForecast));
-      pop.push(p.probabilityOfPrecipitation?.value ?? 0);
-      ws.push(nwsWind(p.windSpeed)); wd.push(nwsDir(p.windDirection));
-      rh.push(p.relativeHumidity?.value ?? 50);
-    });
-
     const days = {};
     periods.forEach(p => {
       const dk = p.startTime.slice(0,10); // location-local calendar date, not UTC
@@ -1148,10 +1108,24 @@ async function fetchNWSForecast(lat, lon) {
     });
 
     return {
-      hourly: { time, temperature_2m:temp, apparent_temperature:temp, weather_code:wc, precipitation_probability:pop, wind_speed_10m:ws, wind_direction_10m:wd, relative_humidity_2m:rh },
       daily: { time:dt, temperature_2m_max:tmax, temperature_2m_min:tmin, apparent_temperature_max:tmax, apparent_temperature_min:tmin, wind_speed_10m_max:wmax, weather_code:dc, relative_humidity_2m_max:hmax }
     };
   } catch(e) { console.warn('NWS failed:', e); return null; }
+}
+
+// NOAA National Blend of Models via Open-Meteo (CONUS only). Only the fields
+// withNBM() uses; any failure just means no overlay.
+async function fetchNBM(lat, lon) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+      `&hourly=temperature_2m,apparent_temperature,relative_humidity_2m` +
+      `&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min` +
+      `&models=ncep_nbm_conus&temperature_unit=fahrenheit&timezone=auto&forecast_days=8`;
+    const res = await fetchWithTimeout(url, {}, 8000);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.hourly?.time?.length ? data : null;
+  } catch (e) { console.warn('NBM failed:', e); return null; }
 }
 
 async function fetchWeather(lat, lon) {
