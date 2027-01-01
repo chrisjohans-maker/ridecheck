@@ -1,5 +1,5 @@
 // Gear recommendation engine (pure — weather/ride state passed explicitly).
-import { WMO_SHORT } from './weather-codes.js';
+import { WMO_SHORT, SNOW_CODES } from './weather-codes.js';
 import { toDisplay, toWindDisplay, unitLabel } from './units.js';
 
 export function buildGearList(current, hourly, rideType, duration, bikeType, intensity, tempUnit) {
@@ -13,7 +13,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   const wmo   = current.weather_code;
 
   const isRaining = [51,53,55,61,63,65,80,81,82,95,96,99].includes(wmo);
-  const isSnowing = [71,73,75].includes(wmo);
+  const isSnowing = SNOW_CODES.includes(wmo);
   const isFoggy   = [45,48].includes(wmo);
 
   // Intensity shifts the effective temperature felt by the body

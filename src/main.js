@@ -1,5 +1,5 @@
 // ─── Extracted pure logic (unit-tested in tests/) ───
-import { WMO_CODES, WMO_SHORT, nwsTextToWMO, nwsWind, nwsDir } from './lib/weather-codes.js';
+import { WMO_CODES, WMO_SHORT, nwsTextToWMO, nwsWind, nwsDir, SNOW_CODES, worstCode } from './lib/weather-codes.js';
 import { toDisplay as _toDisplay, toWindDisplay as _toWindDisplay, unitLabel as _unitLabel, windDir } from './lib/units.js';
 import { escHtml, csvCell } from './lib/strings.js';
 import { calcStreak } from './lib/streak.js';
@@ -975,17 +975,23 @@ function renderRideTips(current, daily) {
 function renderNowcast(minutely15) {
   const el = $('precipNowcast');
   if (!el) return;
-  const s = summarizeNowcast(minutely15, locationNow().wall.getTime());
+  // Snow or rain? The minutely feed is just an amount — go by the current
+  // conditions and the coming hour.
+  const w = appState.weather;
+  const ln = locationNow();
+  const nextIdx = w?.hourly?.time?.findIndex(t => t.slice(0, 10) === ln.date && parseInt(t.slice(11, 13)) === (ln.hour + 1) % 24);
+  const snowy = SNOW_CODES.includes(w?.current?.weather_code) || (nextIdx >= 0 && SNOW_CODES.includes(w.hourly.weather_code?.[nextIdx]));
+  const s = summarizeNowcast(minutely15, ln.wall.getTime(), { kind: snowy ? 'snow' : 'rain' });
   if (!s.hasData) { el.setAttribute('style', 'display:none'); return; }
 
-  const icon = s.state === 'dry' ? '🚴' : weatherSvg(s.state === 'stopping' ? 80 : 63, 22);
+  const icon = s.state === 'dry' ? '🚴' : weatherSvg(snowy ? 85 : s.state === 'stopping' ? 80 : 63, 22);
 
   let bar = '';
   if (s.peakMm > 0) {
     const bars = s.series.map(b => {
       const h = Math.max(6, Math.round((b.mm / s.peakMm) * 100));
       const op = b.mm >= 0.1 ? 1 : 0.22;
-      return `<div style="flex:1;min-width:3px;height:${h}%;background:#5AA0E0;opacity:${op};border-radius:2px 2px 0 0;"></div>`;
+      return `<div style="flex:1;min-width:3px;height:${h}%;background:${snowy ? '#8EC5E6' : '#5AA0E0'};opacity:${op};border-radius:2px 2px 0 0;"></div>`;
     }).join('');
     bar = `<div style="margin-top:10px;">
       <div style="display:flex;align-items:flex-end;gap:3px;height:30px;">${bars}</div>
@@ -1142,7 +1148,7 @@ async function fetchNWSForecast(lat, lon) {
       const d=days[k]; dt.push(k);
       tmax.push(Math.max(...d.t)); tmin.push(Math.min(...d.t));
       wmax.push(Math.max(...d.w)); hmax.push(Math.max(...d.h));
-      dc.push(d.c.sort((a,b)=>b-a)[0]);
+      dc.push(worstCode(d.c)); // most severe, not the highest number
     });
 
     return {
@@ -1227,9 +1233,9 @@ function renderTrailsTab(geo) {
   const current = appState.weather?.current;
   const wmo     = current ? (WMO_CODES[current.weather_code] || {}) : {};
   const trailStatus = !current ? null
-    : wmo.rain || [71,73,75].includes(current.weather_code)
+    : wmo.rain || SNOW_CODES.includes(current.weather_code)
       ? { icon:'⚠️', msg:'Wet conditions — trails may be slippery. Check surfaces before heading out.', bad:true }
-    : current.apparent_temperature < 32
+    : (current.temperature_2m ?? current.apparent_temperature) <= 32 // ice follows air temp, not wind chill
       ? { icon:'🧊', msg:'Below freezing — watch for ice on paths and shaded sections.', bad:true }
     : current.wind_speed_10m > 25
       ? { icon:'💨', msg:`Strong winds (${Math.round(current.wind_speed_10m)} mph) — exposed routes will be tough.`, bad:false }
@@ -4677,7 +4683,7 @@ function renderWeekForecast(daily) {
         const codeH = hourly.weather_code[hi] ?? 0;
         const flH = hourly.apparent_temperature?.[hi] ?? hourly.temperature_2m[hi];
         if ([95,96,99].includes(codeH)) hasStorms = true;
-        if ([71,73,75].includes(codeH)) hasSnow = true;
+        if (SNOW_CODES.includes(codeH)) hasSnow = true;
         if (flH > 95) hasExtremeHeat = true;
       });
       

@@ -37,3 +37,9 @@ describe('weatherSvg / uiIcon', () => {
     expect(labeled).not.toContain('aria-hidden');
   });
 });
+
+describe('snow icons', () => {
+  it('snow showers and snow grains get the snow icon, not the sun', () => {
+    for (const c of [77, 85, 86]) expect(weatherType(c)).toBe('snow');
+  });
+});

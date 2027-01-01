@@ -5,7 +5,10 @@
 
 const roundTo5 = m => Math.max(0, Math.round(m / 5) * 5);
 
-export function summarizeNowcast(minutely15, nowMs, { windowMin = 120, threshold = 0.1 } = {}) {
+// `kind` ('rain' | 'snow') only picks the word — the minutely feed is just
+// precipitation amount, so the caller decides from the current conditions.
+export function summarizeNowcast(minutely15, nowMs, { windowMin = 120, threshold = 0.1, kind = 'rain' } = {}) {
+  const Word = kind === 'snow' ? 'Snow' : 'Rain', word = Word.toLowerCase();
   const times = minutely15?.time;
   const precip = minutely15?.precipitation;
   if (!Array.isArray(times) || !Array.isArray(precip) || times.length === 0) {
@@ -39,16 +42,16 @@ export function summarizeNowcast(minutely15, nowMs, { windowMin = 120, threshold
   let state, text;
   if (!rainingNow && changeIdx < 0) {
     state = 'dry';
-    text = 'No rain in the next hour';
+    text = `No ${word} in the next hour`;
   } else if (!rainingNow) {
     state = 'starting';
-    text = `Rain starting in ~${minutesUntilChange} min`;
+    text = `${Word} starting in ~${minutesUntilChange} min`;
   } else if (changeIdx >= 0) {
     state = 'stopping';
-    text = minutesUntilChange === 0 ? 'Rain clearing now' : `Clearing in ~${minutesUntilChange} min`;
+    text = minutesUntilChange === 0 ? `${Word} clearing now` : `Clearing in ~${minutesUntilChange} min`;
   } else {
     state = 'ongoing';
-    text = 'Rain continuing for the next hour';
+    text = `${Word} continuing for the next hour`;
   }
 
   return { hasData: true, series, peakMm, state, minutesUntilChange, text };
