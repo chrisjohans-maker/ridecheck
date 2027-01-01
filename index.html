@@ -2115,6 +2115,53 @@ body.dark .settings-dark-toggle { color: var(--amber); border-color: var(--amber
   border-radius: 10px; letter-spacing: 0.03em;
 }
 
+/* ── Ride plan (Prep → Your ride). Rendered by renderRidePlan in main.js. ── */
+#ridePlan { margin-bottom: 4px; }
+.rp-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 13px 14px; margin-bottom: 10px; position: relative; overflow: hidden; }
+.rp-eyebrow { font-family: var(--font-data); font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+.rp-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin: 8px 0 4px; padding-bottom: 2px; }
+.rp-chips::-webkit-scrollbar { display: none; }
+.rp-chip { flex-shrink: 0; -webkit-appearance: none; appearance: none; font-family: var(--font-body); font-size: .76rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-muted); background: var(--bg); cursor: pointer; }
+.rp-chip.on { background: var(--green); border-color: var(--green); color: #fff; }
+.rp-chip.sm { padding: 5px 10px; font-size: .72rem; }
+.rp-when { font-family: var(--font-data); font-weight: 700; font-size: 1.3rem; margin-top: 8px; color: var(--text); }
+.rp-pill { display: inline-block; font-family: var(--font-body); font-size: .64rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--green-light); color: var(--green); margin-left: 8px; vertical-align: 3px; }
+body.dark .rp-pill { color: var(--green-mid); }
+.rp-meta { font-size: .78rem; color: var(--text-muted); margin-top: 3px; line-height: 1.4; }
+.rp-setup { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--border); margin-top: 11px; padding-top: 10px; font-size: .86rem; color: var(--text); }
+.rp-link { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 4px 0; font-family: var(--font-body); font-weight: 700; font-size: .82rem; color: var(--green); cursor: pointer; }
+body.dark .rp-link { color: var(--green-mid); }
+.rp-big { font-family: var(--font-data); font-weight: 700; font-size: 1.5rem; line-height: 1.1; margin-top: 4px; }
+.rp-suffix { font-family: var(--font-data); font-weight: 500; font-size: 1rem; color: var(--text); margin-top: 2px; }
+.rp-sec { font-size: .82rem; font-weight: 700; color: var(--text); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.rp-sec span { font-weight: 500; color: var(--text-faint); font-size: .74rem; }
+.rp-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.rp-table th { text-align: left; font-size: .6rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-faint); font-weight: 700; padding: 0 4px 6px 0; }
+.rp-table td { padding: 6px 4px 6px 0; border-top: 1px solid var(--border); font-family: var(--font-data); color: var(--text); }
+.rp-table td.rp-t { font-family: var(--font-body); color: var(--text-muted); white-space: nowrap; }
+.rp-table td.rp-ic { color: var(--text-muted); line-height: 0; }
+.rp-gust { color: var(--band-tough); }
+.rp-note { display: flex; gap: 8px; font-size: .82rem; line-height: 1.4; margin-top: 8px; color: var(--text); }
+.rp-note > i { font-style: normal; flex-shrink: 0; width: 18px; text-align: center; line-height: 1.2; }
+.rp-warn { font-size: .8rem; line-height: 1.4; margin-top: 9px; padding: 8px 10px; border-radius: 10px; background: var(--bg); color: var(--text); }
+.rp-layer { font-size: .82rem; padding: 8px 10px; border-radius: 10px; background: var(--bg); margin-bottom: 8px; line-height: 1.4; color: var(--text); }
+.rp-layer b { color: var(--band-rideable); }
+.rp-prog { height: 5px; border-radius: 3px; background: var(--border); margin: 0 0 10px; overflow: hidden; }
+.rp-prog > div { height: 100%; background: var(--green-mid); transition: width .2s; }
+.rp-grp { font-size: .62rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); font-weight: 700; margin: 10px 0 2px; }
+.rp-item { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; -webkit-appearance: none; appearance: none; background: none; border: 0; border-top: 1px solid var(--border); padding: 8px 0; font-family: var(--font-body); color: var(--text); cursor: pointer; }
+.rp-grp + .rp-item { border-top: 0; }
+.rp-box { width: 19px; height: 19px; border-radius: 5px; border: 1.5px solid var(--text-faint); flex-shrink: 0; margin-top: 1px; display: grid; place-items: center; font-size: .72rem; color: transparent; }
+.rp-item.done .rp-box { background: var(--green); border-color: var(--green); color: #fff; }
+.rp-item.done .rp-nm { color: var(--text-faint); text-decoration: line-through; }
+.rp-nm { display: block; font-size: .86rem; font-weight: 600; }
+.rp-why { display: block; font-size: .74rem; color: var(--text-muted); margin-top: 1px; line-height: 1.35; }
+.rp-tonight { font-size: .76rem; color: var(--text-muted); margin: 0 0 4px; }
+.rp-plan-btn { display: block; width: 100%; -webkit-appearance: none; appearance: none; border: 0; border-radius: 12px; background: var(--green); color: #fff; font-family: var(--font-body); font-weight: 700; font-size: .9rem; padding: 12px; margin-top: 12px; cursor: pointer; }
+.gl-plan { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--green); cursor: pointer; white-space: nowrap; }
+body.dark .gl-plan { color: var(--green-mid); }
+.gl-plan-line { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 0; font: inherit; color: var(--text-muted); text-align: left; cursor: pointer; line-height: 1.55; }
+
   </style>
 
 
@@ -2508,8 +2555,13 @@ input, select, textarea { font-size: 16px !important; }
 
       <!-- ── TAB: TRAILS ── -->
       <div class="tab-pane" id="tabGear">
+        <!-- Your ride: day, start, verdict, hours, pack list (renderRidePlan) -->
+        <div id="ridePlan"></div>
+
         <div class="gear-options">
 
+          <!-- Setup (behind "Edit" once a distance is set) -->
+          <div id="setupEditor">
           <!-- Saved setups -->
           <div class="log-setups-row" id="setupSelectRow" style="border-bottom:none;padding-bottom:0"></div>
 
@@ -2548,6 +2600,7 @@ input, select, textarea { font-size: 16px !important; }
           <div style="margin-top:14px;margin-bottom:14px">
             <button class="btn-save-profile" id="btnSaveProfile">💾 Save as setup</button>
           </div>
+          </div><!-- /setupEditor -->
 
         <details class="prep-section" id="sectionGear">
           <summary class="prep-section-head">🎽 What to wear</summary>
