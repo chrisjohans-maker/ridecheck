@@ -8,6 +8,7 @@ import { FOOD_DB, matchFood } from './lib/food.js';
 import { estimateDuration as _estimateDuration, getDurationBucket } from './lib/duration.js';
 import { buildFuelingPlan, buildNutritionPlan } from './lib/fueling.js';
 import { scoreHour, weatherPenalty, hourInputs, daylightPenalty } from './lib/scoring.js';
+import { BANDS, BAND_ORDER, verdict as bandVerdict, verdictText, hazardsFor, hazardWhy, mergeHazards, averageCats, isWetCode } from './lib/bands.js';
 import { summarizeNowcast } from './lib/nowcast.js';
 import { windStrategy, latestSafeStart } from './lib/advice.js';
 import { computeInsights } from './lib/insights.js';
@@ -1012,8 +1013,8 @@ function renderAll() {
 
   const renders = [
     () => {
-      const { score, factors } = calcConfidence(current, weather.hourly);
-      renderConfidence(score, factors);
+      const { score, factors, verdict } = calcConfidence(current, weather.hourly);
+      renderConfidence(verdict, factors);
       renderGlanceable(current, weather.hourly, score);
       return { score, factors };
     },
@@ -2561,8 +2562,8 @@ function shareConditions() {
   if (!appState.weather || !appState.geo) return;
   const current = appState.weather.current;
   const wmo     = WMO_CODES[current.weather_code] || { label: 'Unknown', icon: '🌡️' };
-  const { score } = calcConfidence(current, appState.weather.hourly);
-  const verdict = score >= 75 ? 'Great day to ride' : score >= 55 ? 'Rideable with prep' : score >= 35 ? 'Challenging' : 'Not recommended';
+  const { verdict: v } = calcConfidence(current, appState.weather.hourly);
+  const verdict = v.caution ? `⚠️ Ride with caution: ${v.caution.label} · otherwise ${otherwiseText(v)}` : verdictText(v);
   const temp    = `${toDisplay(current.temperature_2m)}${unitLabel()}`;
   const fl      = `${toDisplay(current.apparent_temperature)}${unitLabel()}`;
   const wind    = toWindDisplay(current.wind_speed_10m);
@@ -2588,7 +2589,7 @@ Best window: ${new Date(best.bestStart.time).toLocaleTimeString([],{hour:'numeri
 
   const text = [
     `🚲 RideCheck — ${appState.geo.city}, ${appState.geo.state || appState.geo.country}`,
-    `Ride score: ${score}/100 · ${verdict}`,
+    verdict,
     `${wmo.icon} ${wmo.label} · ${temp} (feels ${fl})`,
     `💨 ${windStr}${aqLevel ? ` · AQ: ${aqLevel}` : ''}`,
     bestStr,
@@ -3301,9 +3302,21 @@ function openForecastDayDetail(dayIndex) {
   const dayName  = isToday ? 'Today' : isTomorrow ? 'Tomorrow'
     : dayDate.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
 
-  const scoreColor = d.score >= 70 ? 'var(--green)' : d.score >= 45 ? 'var(--amber)' : 'var(--red)';
-  const timingVerdict = d.timingHint === 'morning' ? ' · ride early' : d.timingHint === 'afternoon' ? ' · ride afternoon' : d.timingHint === 'evening' ? ' · ride evening' : '';
-  const scoreLabel = d.score >= 75 ? 'Great' + timingVerdict : d.score >= 55 ? 'Rideable' + timingVerdict : d.score >= 35 ? 'Challenging' + timingVerdict : 'Not recommended';
+  const v = d.verdict || bandVerdict({ score: d.score });
+  const vColor = bandColor(v.sev);
+  const suffix = v.cause ? (v.sev === 'rideable' ? v.cause : cap1(v.cause)) : '';
+  const verdictHtml = v.caution
+    ? `<div style="position:relative;overflow:hidden;background:var(--bg);border-radius:12px;padding:11px 12px 11px 18px;margin-bottom:12px">
+         <div aria-hidden="true" style="position:absolute;top:0;bottom:0;left:0;width:5px;background:repeating-linear-gradient(135deg,var(--hazard-yellow) 0 6px,#111 6px 12px)"></div>
+         <div style="display:flex;align-items:center;gap:6px;font-family:'Space Grotesk',monospace;font-size:0.68rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--band-caution)">${HAZARD_ICON} Ride with caution</div>
+         <div style="font-family:'Space Grotesk',monospace;font-weight:700;font-size:1.4rem;color:var(--band-caution);margin-top:3px">${escHtml(cap1(v.caution.label))}</div>
+         <div style="font-size:0.84rem;color:var(--text);margin-top:5px;line-height:1.4">${escHtml(hazardWhy(v.caution, hazardFmt()))}</div>
+         <div style="font-size:0.78rem;color:var(--text-muted);margin-top:5px">Otherwise: <b style="color:${vColor}">${escHtml(otherwiseText(v))}</b></div>
+       </div>`
+    : `<div style="margin-bottom:10px">
+         <div style="font-family:'Space Grotesk',monospace;font-weight:700;font-size:1.5rem;line-height:1.1;color:${vColor}">${escHtml(v.label)}</div>
+         ${suffix ? `<div style="font-family:'Space Grotesk',monospace;font-weight:500;font-size:1rem;color:var(--text);margin-top:2px">${escHtml(suffix)}</div>` : ''}
+       </div>`;
 
   let bestWindowHtml = '';
   if (best && best.score >= 35) {
@@ -3356,10 +3369,7 @@ function openForecastDayDetail(dayIndex) {
 
   $('forecastDayTitle').textContent = dayName;
   $('forecastDayBody').innerHTML = `
-    <div class="forecast-detail-score" style="color:${scoreColor}">
-      <span class="forecast-detail-score-num">${d.score}</span>
-      <span class="forecast-detail-score-label">${scoreLabel} to ride</span>
-    </div>
+    ${verdictHtml}
     <div class="forecast-detail-summary">
       <span style="color:var(--text-muted)">${weatherSvg(d.code ?? 0, 18)}</span> ${d.wmo?.label || ''}  ·
       ${toDisplay(d.maxFL)}${unitLabel()} high · ${toDisplay(d.minFL)}${unitLabel()} low
@@ -3611,16 +3621,18 @@ function renderMiniOutlook() {
       ${upcoming.map((d, i) => {
         const date = new Date(d.t + 'T12:00:00');
         const dayName = i === 0 ? 'Tomorrow' : date.toLocaleDateString([], { weekday: 'short' });
-        const scoreColor = d.score >= 70 ? 'var(--green)' : d.score >= 45 ? '#E9A01A' : '#C1121F';
-        const timingTxt = d.timingHint === 'morning' ? 'Ride early' : d.timingHint === 'evening' ? 'Ride late' : d.timingHint === 'afternoon' ? 'Ride PM' : '';
-        const verdict = d.score >= 70 ? (timingTxt || 'Ride') : d.score >= 45 ? (timingTxt || 'Maybe') : 'Skip';
+        const v = d.verdict || bandVerdict({ score: d.score });
+        const color = v.caution ? 'var(--band-caution)' : bandColor(v.sev);
+        const headline = v.caution ? `${HAZARD_ICON} Caution` : v.short;
+        // Narrow card: the cause without "with" ("thermal prep", "cold").
+        const sub = v.caution ? v.caution.label : (v.cause || '').replace(/^with /, '');
         const icon = weatherSvg(d.code ?? 0, 20);
         return `<div class="mini-outlook-card" data-daydate="${d.t}">
           <div class="mo-day">${dayName}</div>
           <div class="mo-icon">${icon}</div>
-          <div class="mo-score" style="color:${scoreColor}">${d.score}</div>
+          <div style="font-family:'Space Grotesk',monospace;font-weight:700;font-size:0.95rem;color:${color};display:flex;align-items:center;justify-content:center;gap:4px;margin:2px 0">${headline}</div>
           <div class="mo-temps">${toDisplay(d.minFL)}–${toDisplay(d.maxFL)}°</div>
-          <div class="mo-verdict" style="color:${scoreColor}">${verdict}</div>
+          <div class="mo-verdict" style="color:var(--text-muted)">${escHtml(sub)}</div>
         </div>`;
       }).join('')}
     </div>
@@ -4335,7 +4347,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ─── CONFIDENCE ───────────────────────────────────────────────
 function calcConfidence(current, hourly, daily = appState.weather?.daily) {
-  if (!current) return { score: 0, factors: [] };
+  if (!current) return { score: 0, factors: [], verdict: bandVerdict({ score: 0 }) };
 
   const fl = current.apparent_temperature ?? current.temperature_2m ?? 65;
 
@@ -4346,7 +4358,7 @@ function calcConfidence(current, hourly, daily = appState.weather?.daily) {
 
   // Shared per-hour scorer — the same one the forecast and best-window use
   // (src/lib/scoring.js), so "right now" and "today" can't disagree.
-  const { delta, factors } = scoreHour({
+  const inputs = {
     airTemp: current.temperature_2m ?? fl,
     fl,
     humid: current.relative_humidity_2m ?? 50,
@@ -4355,8 +4367,10 @@ function calcConfidence(current, hourly, daily = appState.weather?.daily) {
     code:  current.weather_code ?? 0,
     pop,
     uv:    current.uv_index ?? 0,
-  });
+  };
+  const { delta, factors, cats, feelsOnBike } = scoreHour(inputs);
   let score = 100 + delta;
+  let daylightPts = 0, dark = null;
 
   // ── DAYLIGHT ──
   const hour = locationNow().hourF;
@@ -4365,9 +4379,10 @@ function calcConfidence(current, hourly, daily = appState.weather?.daily) {
   const sunriseHour = sunriseRaw ? new Date(sunriseRaw).getHours() + new Date(sunriseRaw).getMinutes()/60 : 6;
   const sunsetHour  = sunsetRaw  ? new Date(sunsetRaw).getHours()  + new Date(sunsetRaw).getMinutes()/60 : 20;
 
-  if (hour >= sunsetHour)            { score -= 40; factors.push({ text: 'After sunset — use lights', level: 'bad' }); }
-  else if (hour >= sunsetHour - 1)   { score -= 8;  factors.push({ text: 'Near sunset', level: 'warn' }); }
-  else if (hour < sunriseHour)       { score -= 35; factors.push({ text: 'Before sunrise — use lights', level: 'bad' }); }
+  if (hour >= sunsetHour)            { daylightPts = 40; dark = 'after';  factors.push({ text: 'After sunset — use lights', level: 'bad' }); }
+  else if (hour >= sunsetHour - 1)   { daylightPts = 8;  factors.push({ text: 'Near sunset', level: 'warn' }); }
+  else if (hour < sunriseHour)       { daylightPts = 35; dark = 'before'; factors.push({ text: 'Before sunrise — use lights', level: 'bad' }); }
+  score -= daylightPts;
 
   
   // ── AIR QUALITY ──
@@ -4377,41 +4392,81 @@ function calcConfidence(current, hourly, daily = appState.weather?.daily) {
   else if (aqi > 150)  { score -= 25; factors.push({ text: 'Unhealthy air (' + aqi + ' AQI) \u2014 shorten your ride', level: 'bad' }); }
   else if (aqi > 100)  { score -= 10; factors.push({ text: 'Air quality unhealthy for sensitive (' + aqi + ' AQI)', level: 'warn' }); }
   else if (aqi > 50)   { score -= 3; }
+  const aqPts = aqi > 300 ? 50 : aqi > 200 ? 40 : aqi > 150 ? 25 : aqi > 100 ? 10 : aqi > 50 ? 3 : 0;
+  if (aqPts) cats.air = aqPts;
 
-return { score: Math.max(0, Math.min(100, score)), factors };
+  // ── VERDICT BAND. Judged on the weather (+ air); darkness is a safety
+  // call ("Ride with caution: after dark"), not a comfort cost, so it doesn't
+  // drag the band — otherwise every evening would read "Tough ride: cold".
+  // Wet roads in the last 12 hours count toward ice.
+  // Indexed from the location's current hour (hourly starts at local midnight).
+  const recentWet = hrIdx > 0 && (hourly.weather_code || [])
+    .slice(Math.max(0, hrIdx - 12), hrIdx).some(isWetCode);
+  const hazards = hazardsFor({ ...inputs, feelsOnBike }, { recentWet, aqi, dark });
+  const verdict = bandVerdict({ score: Math.max(0, Math.min(100, score + daylightPts)), cats, hazards });
+
+  return { score: Math.max(0, Math.min(100, score)), factors, verdict };
 }
 
 
-function renderConfidence(score, factors) {
-  let color, verdict, summary;
-  if (score >= 75)      { color='#52B788'; verdict='Great day to ride'; summary='Conditions look excellent.'; }
-  else if (score >= 55) { color='#E9A01A'; verdict='Rideable with prep'; summary='Decent conditions with a few caveats.'; }
-  else if (score >= 35) { color='#E9A01A'; verdict='Challenging ride'; summary='Experienced riders may manage.'; }
-  else                  { color='#C1121F'; verdict='Not recommended'; summary='Best to ride indoors or wait.'; }
+// ─── VERDICT BANDS (UI) ─────────────────────────────────────
+// The rider sees a band + what to prep for, never the number (src/lib/bands.js).
+const bandColor = sev => `var(--band-${sev})`;
+const HAZARD_ICON = '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" style="vertical-align:-2px;flex-shrink:0"><path d="M12 2.5 1.5 21h21L12 2.5z" fill="#FACC15" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 9v5.2" stroke="#111" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.25" fill="#111"/></svg>';
+const cap1 = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+const hazardFmt = () => ({ temp: f => `${toDisplay(f)}${unitLabel()}`, wind: m => toWindDisplay(m) });
+// "rideable with thermal prep" / "a tough ride: cold" — for "Otherwise: …" lines.
+function otherwiseText(v) {
+  if (v.sev === 'great') return 'a great day to ride';
+  if (v.sev === 'rideable') return `rideable ${v.cause || 'with prep'}`;
+  return `${v.sev === 'tough' ? 'a tough ride' : 'not a riding day'}${v.cause ? ` (${v.cause})` : ''}`;
+}
+// Four segments, the current band lit. No needle: position inside a band
+// would just be the number again.
+function bandLadderHtml(sev) {
+  const seg = b => `<div style="height:6px;border-radius:3px;background:${b === sev ? bandColor(sev) : 'var(--border)'}"></div>`;
+  const lbl = b => `<span style="${b === sev ? `color:${bandColor(sev)};font-weight:700` : ''}">${BANDS[b].short}</span>`;
+  return `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:12px">${BAND_ORDER.map(seg).join('')}</div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:4px;font-size:0.6rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-faint)">${BAND_ORDER.map(lbl).join('')}</div>`;
+}
 
-  const scoreEl   = $('meterScore');
-  const verdictEl = $('meterVerdict');
-  if (scoreEl)   { scoreEl.textContent = score; scoreEl.style.color = color; }
-  if (verdictEl) {
-    const code = appState.weather?.current?.weather_code;
-    verdictEl.innerHTML = (code != null ? weatherSvg(code, 16) + ' ' : '') + verdict.toUpperCase();
-    verdictEl.style.color = color;
-  }
-  if ($('confidenceSummary')) $('confidenceSummary').textContent = summary;
-
-  // Animate score bar
-  const bar = $('scoreBarFill');
-  if (bar) {
-    bar.style.width = '0%';
-    bar.style.background = color;
-    requestAnimationFrame(() => { requestAnimationFrame(() => {
-      bar.style.width = score + '%';
-    }); });
-  }
-
-  // Subtle left accent on score card
+function renderConfidence(v, factors = []) {
   const hero = $('confidenceHero');
-  if (hero) hero.style.borderLeft = `4px solid ${color}`;
+  const verdictEl = $('meterVerdict');
+  if (!hero || !verdictEl || !v) return;
+  const code = appState.weather?.current?.weather_code;
+  const eyebrow = (inner, color = 'var(--text-faint)') =>
+    `<div style="display:flex;align-items:center;gap:6px;font-family:'Space Grotesk',monospace;font-size:0.68rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${color}">${inner}</div>`;
+  const big = (text, color) =>
+    `<div style="font-family:'Space Grotesk',monospace;font-weight:700;font-size:1.85rem;line-height:1.05;letter-spacing:-0.02em;color:${color};margin-top:5px">${escHtml(text)}</div>`;
+
+  if (v.caution) {
+    verdictEl.innerHTML = eyebrow(`${HAZARD_ICON} Ride with caution`, 'var(--band-caution)')
+      + big(cap1(v.caution.label), 'var(--band-caution)')
+      + `<div style="font-size:0.86rem;color:var(--text);margin-top:7px;line-height:1.42">${escHtml(hazardWhy(v.caution, hazardFmt()))}</div>`
+      + `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px">Otherwise: <b style="color:${bandColor(v.sev)}">${escHtml(otherwiseText(v))}</b></div>`;
+  } else {
+    const suffix = v.cause ? (v.sev === 'rideable' ? v.cause : cap1(v.cause)) : '';
+    verdictEl.innerHTML = eyebrow(`<span style="color:var(--text-muted);line-height:0">${code != null ? weatherSvg(code, 14) : ''}</span> Right now`)
+      + big(v.label, bandColor(v.sev))
+      + (suffix ? `<div style="font-family:'Space Grotesk',monospace;font-weight:500;font-size:1.08rem;color:var(--text);margin-top:2px">${escHtml(suffix)}</div>` : '');
+  }
+  if ($('meterLadder')) $('meterLadder').innerHTML = bandLadderHtml(v.sev);
+
+  // The "why": up to three reasons, worst first, in the order the scorer gave them.
+  const pills = $('heroPills');
+  if (pills) {
+    const pick = [...factors.filter(f => f.level === 'bad'), ...factors.filter(f => f.level !== 'bad')].slice(0, 3);
+    const shown = factors.filter(f => pick.includes(f));
+    pills.innerHTML = shown.map(f => `<span style="font-size:0.72rem;padding:4px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--border);color:var(--text-muted)">${escHtml(f.text)}</span>`).join('');
+    pills.style.display = shown.length ? 'flex' : 'none';
+  }
+  if ($('confidenceSummary')) $('confidenceSummary').textContent = verdictText(v);
+
+  const stripe = $('heroHazardStripe');
+  if (stripe) stripe.style.display = v.caution ? 'block' : 'none';
+  hero.style.borderLeft = v.caution ? '1px solid var(--border)' : `4px solid ${bandColor(v.sev)}`;
+  hero.style.paddingLeft = v.caution ? '20px' : '16px';
 }
 
 function renderConditionsPills(factors) {
@@ -4521,6 +4576,8 @@ function renderWeekForecast(daily) {
     let score = 0;
     let hourScores = null;      // hoisted out of the if-block so the timing-verdict logic below can read them
     let bestWindowStart = null;
+    let hourRuns = [];          // { i, hour, input, r } per scored hour — for the verdict band
+    let verdict = null, precipNote = '';
 
     if (hourly?.time) {
       const dayStr = t;
@@ -4532,8 +4589,10 @@ function renderWeekForecast(daily) {
         if (hour < 5 || hour > 21) return; // skip overnight
         
         // Shared per-hour scorer — see src/lib/scoring.js
-        const hs = 100 + weatherPenalty(hourInputs(hourly, hi));
-        hourScores.push(Math.max(0, Math.min(100, hs)));
+        const input = hourInputs(hourly, hi);
+        const r = scoreHour(input);
+        hourRuns.push({ i: hi, hour, input, r });
+        hourScores.push(Math.max(0, Math.min(100, 100 + r.delta)));
       });
       
       // Find best 3-hour window and its position
@@ -4566,6 +4625,27 @@ function renderWeekForecast(daily) {
       if (hasStorms) score -= 15;
       if (hasSnow) score -= 15;
       if (hasExtremeHeat && !hasStorms) score -= 10;
+
+      // ── VERDICT BAND for the best window: what it costs (cats) and what's
+      // dangerous in it (hazards). Ice counts wet roads from earlier that day.
+      const win = hourRuns.slice(bestWindowStart, bestWindowStart + Math.min(3, hourRuns.length));
+      if (win.length) {
+        const startIdx = win[0].i, endIdx = win[win.length - 1].i;
+        const dayIdx = hourly.time.map((ht, hi) => ht.startsWith(dayStr) ? hi : -1).filter(hi => hi >= 0);
+        const recentWet = dayIdx.some(hi => hi < startIdx && isWetCode(hourly.weather_code[hi]));
+        const hazards = mergeHazards(win.map(w => hazardsFor({ ...w.input, feelsOnBike: w.r.feelsOnBike }, { recentWet })));
+        verdict = bandVerdict({ score: Math.max(0, Math.min(100, score)), cats: averageCats(win.map(w => w.r.cats)), hazards });
+        // Rain outside the window: say whether the window dodges it.
+        const wetRide = hourRuns.filter(w => (w.i < startIdx || w.i > endIdx) && isWetCode(w.input.code));
+        if (wetRide.length) {
+          const codes = wetRide.map(w => w.input.code);
+          const kind = codes.some(c => [95, 96, 99].includes(c)) ? 'storms'
+            : codes.some(c => SNOW_CODES.includes(c)) ? 'snow'
+            : codes.every(c => [51, 53, 55].includes(c)) ? 'drizzle' : 'rain';
+          if (wetRide.every(w => w.i < startIdx)) precipNote = `after ${kind}`;
+          else if (wetRide.every(w => w.i > endIdx)) precipNote = `before ${kind}`;
+        }
+      }
       
       // Determine best window timing for verdict
       const windowStartHour = 5 + bestWindowStart; // hours array starts at 5AM
@@ -4603,7 +4683,9 @@ function renderWeekForecast(daily) {
     const sunset = sunsetRaw ? new Date(sunsetRaw).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : null;
     const sunriseRaw = daily.sunrise?.[i];
     const sunrise = sunriseRaw ? new Date(sunriseRaw).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : null;
-    return { t, wmo, code, maxT, minT, maxFL, minFL, score: Math.max(0, Math.min(100, score)), sunset, sunrise, timingHint: typeof timingHint !== 'undefined' ? timingHint : null };
+    score = Math.max(0, Math.min(100, score));
+    return { t, wmo, code, maxT, minT, maxFL, minFL, score, sunset, sunrise, timingHint: typeof timingHint !== 'undefined' ? timingHint : null,
+      verdict: verdict || bandVerdict({ score }), precipNote };
   });
   const bestScore = Math.max(...days.slice(1).map(d => d.score));
   appState.forecastDays = days;
@@ -4611,9 +4693,19 @@ function renderWeekForecast(daily) {
     const date = new Date(d.t + 'T12:00:00');
     const dayName = i===0?'Today':i===1?'Tomorrow':date.toLocaleDateString([],{weekday:'short'});
     const isBest = d.score === bestScore && i > 0;
-    const scoreColor = d.score>=70?'#2D6A4F':d.score>=45?'#E9A01A':'#C1121F';
-    const timingLabel = d.timingHint === 'morning' ? 'AM' : d.timingHint === 'afternoon' ? 'PM' : d.timingHint === 'evening' ? 'Eve' : '';
-    return `<div class="day-card ${isBest?'best-day':''}" data-daydate="${d.t}" style="cursor:pointer">
+    const v = d.verdict;
+    const color = bandColor(v.sev);
+    // Today's card is the day's best window (the hero is "right now").
+    const timing = i === 0 ? 'Best window'
+      : d.timingHint === 'morning' ? 'Morning' : d.timingHint === 'afternoon' ? 'Afternoon' : d.timingHint === 'evening' ? 'Evening' : d.timingHint === 'all-day' ? 'All day' : '';
+    const timingLabel = [timing, d.timingHint === 'all-day' ? '' : d.precipNote].filter(Boolean).join(', ');
+    const bandHtml = v.caution
+      ? `<div style="display:inline-flex;align-items:center;gap:5px;font-family:'Space Grotesk',monospace;font-weight:700;font-size:0.95rem;color:var(--band-caution)">${HAZARD_ICON} Caution</div>
+         <div style="font-size:0.72rem;color:var(--text);margin-top:1px">${escHtml(v.caution.label)}</div>`
+      : `<div style="display:inline-flex;align-items:center;gap:5px;font-family:'Space Grotesk',monospace;font-weight:700;font-size:0.95rem;color:${color}"><i style="width:8px;height:8px;border-radius:50%;background:${color};display:inline-block"></i>${v.short}</div>
+         ${v.cause ? `<div style="font-size:0.72rem;color:var(--text);margin-top:1px">${escHtml(v.cause)}</div>` : ''}`;
+    return `<div class="day-card ${isBest?'best-day':''}" data-daydate="${d.t}" style="cursor:pointer;position:relative;overflow:hidden;${v.caution ? 'padding-left:20px' : `border-left:4px solid ${color}`}">
+      ${v.caution ? '<div aria-hidden="true" style="position:absolute;top:0;bottom:0;left:0;width:5px;background:repeating-linear-gradient(135deg,var(--hazard-yellow) 0 6px,#111 6px 12px)"></div>' : ''}
       <div class="day-name">${dayName}</div>
       <div class="day-icon" style="color:var(--text-muted)">${weatherSvg(d.code ?? 0, 28, d.wmo?.label || 'weather')}</div>
       <div class="day-temps">
@@ -4622,10 +4714,10 @@ function renderWeekForecast(daily) {
         <div style="font-size:0.68rem;color:var(--text-faint);margin-top:1px;">feels like</div>
         ${d.sunset ? `<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">${uiIcon('sunset', 12)} ${d.sunset}</div>` : ''}
       </div>
-      <div class="day-score-wrap">
+      <div class="day-score-wrap" style="text-align:right;max-width:128px">
         ${isBest?'<span class="best-day-badge">Best day</span>':''}
-        <div class="day-score-num" style="color:${scoreColor}">${d.score}</div>
-        <div class="day-score-label" style="color:${scoreColor}">${timingLabel ? timingLabel + ' ride' : 'Ride score'}</div>
+        ${bandHtml}
+        ${timingLabel ? `<div class="day-score-label" style="margin-top:2px">${escHtml(timingLabel)}</div>` : ''}
       </div>
     </div>`;
   }).join('');

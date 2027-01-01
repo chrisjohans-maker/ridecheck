@@ -44,6 +44,14 @@
   --blue: #2563EB;
   --blue-light: #EBF4FF;
 
+  /* Verdict bands — one colour each (src/lib/bands.js) */
+  --band-great: #2D6A4F;
+  --band-rideable: #5F7D0E;
+  --band-tough: #C2410C;
+  --band-no: #C1121F;
+  --band-caution: #8A5A00;
+  --hazard-yellow: #FACC15;
+
   --radius: 16px;
   --radius-sm: 10px;
   --radius-xs: 7px;
@@ -752,6 +760,11 @@ body.dark {
   --amber-light: #2a2010;
   --red-light: #2a1015;
   --blue-light: #10182a;
+  --band-great: #52B788;
+  --band-rideable: #B5CC4A;
+  --band-tough: #F08C2E;
+  --band-no: #E5484D;
+  --band-caution: #FACC15;
   --shadow: 0 1px 4px rgba(0,0,0,.3), 0 4px 20px rgba(0,0,0,.25);
 }
 
@@ -2452,18 +2465,15 @@ input, select, textarea { font-size: 16px !important; }
         <div class="weekly-goal hidden" id="weeklyGoal"></div>
 
         <!-- Score card -->
-        <div id="confidenceHero" style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px 18px 14px;margin-bottom:10px;">
-          <div style="display:flex !important;align-items:center;gap:14px;">
-            <div id="meterScore" style="font-family:'Space Grotesk',monospace;font-size:2.8rem;font-weight:700;line-height:1;letter-spacing:-0.03em;flex-shrink:0;min-width:60px;">–</div>
-            <div style="flex:1;min-width:0;">
-              <div id="meterVerdict" style="font-family:'Space Grotesk',monospace;font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px;">–</div>
-              <div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden;"><div id="scoreBarFill" style="height:100%;border-radius:3px;width:0%;transition:width 1s cubic-bezier(0.4,0,0.2,1);"></div></div>
-            </div>
-            <button id="btnShare" aria-label="Share" style="background:var(--bg);border:1px solid var(--border);border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);cursor:pointer;flex-shrink:0;-webkit-appearance:none;appearance:none;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            </button>
-          </div>
-          <div id="glanceable" style="font-size:0.9rem;color:var(--text-muted);line-height:1.55;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);"></div>
+        <div id="confidenceHero" style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:14px 16px 13px;margin-bottom:10px;position:relative;overflow:hidden;">
+          <div id="heroHazardStripe" aria-hidden="true" style="display:none;position:absolute;top:0;bottom:0;left:0;width:6px;background:repeating-linear-gradient(135deg,var(--hazard-yellow) 0 7px,#111 7px 14px);"></div>
+          <button id="btnShare" aria-label="Share" style="position:absolute;right:14px;top:12px;background:var(--bg);border:1px solid var(--border);border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);cursor:pointer;-webkit-appearance:none;appearance:none;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+          </button>
+          <div id="meterVerdict" aria-live="polite" style="padding-right:44px;">–</div>
+          <div id="meterLadder"></div>
+          <div id="glanceable" style="font-size:0.9rem;color:var(--text-muted);line-height:1.55;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);"></div>
+          <div id="heroPills" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
         </div>
 
         <!-- Next-hour precipitation nowcast -->
@@ -3041,12 +3051,12 @@ input, select, textarea { font-size: 16px !important; }
       <div class="onboard-step" data-step="1">
         <div class="onboard-icon">⚡</div>
         <h3>Today tab</h3>
-        <p>Ride confidence score, current conditions, air quality, and an 8-hour forecast — all in one place.</p>
+        <p>A plain verdict for right now — what to prep for, and any hazards — plus current conditions, air quality, and an 8-hour forecast.</p>
       </div>
       <div class="onboard-step" data-step="2">
         <div class="onboard-icon">📅</div>
         <h3>Forecast tab</h3>
-        <p>7-day ride scores so you can plan the best day to ride this week.</p>
+        <p>A 7-day ride outlook so you can plan the best day to ride this week.</p>
       </div>
       <div class="onboard-step" data-step="3">
         <div class="onboard-icon">🎽</div>
