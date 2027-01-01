@@ -80,7 +80,8 @@ export function contextLine(c) {
 // first and then big cities abroad, the biggest winning; `pin` (the city the
 // Insights line names) always makes it, so the map and the line agree. Past
 // the farthest city, laps of the world.
-//   { home, total, reached: [{ name, lat, lon, mi, date, world? }], next: { …, toGo } | null }
+//   { home, total, reached: [{ name, lat, lon, mi, date, world? }], next: { …, toGo } | null,
+//     stops: every stop on the ladder, reached or not }
 export function milestones(rides, home, { cities = CITIES, pin = null, tol = 0.12, minMi = 25, localPopK = 500, worldPopK = 3000 } = {}) {
   if (!home) return null;
   const sorted = (rides || []).filter(e => e && typeof e.date === 'string' && e.distanceMi > 0)
@@ -111,22 +112,5 @@ export function milestones(rides, home, { cities = CITIES, pin = null, tol = 0.1
     while (i < stops.length && stops[i].mi <= run) reached.push({ ...stops[i++], date: e.date });
   }
   const next = stops[i] ? { ...stops[i], toGo: stops[i].mi - total } : null;
-  return { home, total, reached, next };
-}
-
-// Points along the shortest path over the globe from a to b ({lat, lon}), for
-// drawing the line on a flat map, where long ones curve. [{lat, lon}, …]
-export function greatCircle(a, b, n = 48) {
-  const r = Math.PI / 180;
-  const v = p => [Math.cos(p.lat * r) * Math.cos(p.lon * r), Math.cos(p.lat * r) * Math.sin(p.lon * r), Math.sin(p.lat * r)];
-  const A = v(a), B = v(b);
-  const w = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])));
-  if (w < 1e-9 || Math.PI - w < 1e-6) return [{ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon }];
-  const out = [];
-  for (let k = 0; k <= n; k++) {
-    const t = k / n, s1 = Math.sin((1 - t) * w) / Math.sin(w), s2 = Math.sin(t * w) / Math.sin(w);
-    const x = s1 * A[0] + s2 * B[0], y = s1 * A[1] + s2 * B[1], z = s1 * A[2] + s2 * B[2];
-    out.push({ lat: Math.atan2(z, Math.hypot(x, y)) / r, lon: Math.atan2(y, x) / r });
-  }
-  return out;
+  return { home, total, reached, next, stops };
 }

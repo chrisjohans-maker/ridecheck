@@ -2185,36 +2185,22 @@ body.dark .log-context-go { color: var(--green-mid); }
 .mm-head b { font-family: var(--font-data); font-size: 1.15rem; color: var(--text); }
 .mm-head-line { margin-top: 2px; }
 .mm-stick { position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 6px 0 8px; margin: 0 -2px; }
-.mm-map { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); min-height: 150px; background: color-mix(in srgb, var(--blue) 8%, var(--surface)); }
-.mm-map-msg { display: grid; place-items: center; min-height: 150px; padding: 12px; font-size: .8rem; color: var(--text-muted); text-align: center; }
-.mm-svg { display: block; width: 100%; height: auto; touch-action: manipulation; }
-.mm-water { fill: color-mix(in srgb, var(--blue) 8%, var(--surface)); }
-.mm-land { fill: color-mix(in srgb, var(--amber) 5%, var(--bg)); stroke: color-mix(in srgb, var(--text) 20%, var(--surface)); stroke-width: .7; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.mm-lake { fill: color-mix(in srgb, var(--blue) 8%, var(--surface)); stroke: color-mix(in srgb, var(--text) 16%, var(--surface)); stroke-width: .5; vector-effect: non-scaling-stroke; }
-.mm-border { fill: none; stroke: color-mix(in srgb, var(--text) 24%, var(--surface)); stroke-width: .7; vector-effect: non-scaling-stroke; }
-.mm-state { fill: none; stroke: color-mix(in srgb, var(--text) 11%, var(--surface)); stroke-width: .5; vector-effect: non-scaling-stroke; }
-.mm-line { fill: none; stroke: var(--green-mid); stroke-opacity: .55; stroke-width: 1.2; vector-effect: non-scaling-stroke; stroke-linecap: round; }
-.mm-line.mm-sel { stroke: var(--green); stroke-opacity: 1; stroke-width: 2.6; }
-body.dark .mm-line.mm-sel { stroke: var(--green-mid); }
-.mm-line.mm-next { stroke: var(--text-muted); stroke-opacity: .9; stroke-width: 1.5; stroke-dasharray: 4 4; }
-.mm-line.mm-next.mm-sel { stroke: var(--text); stroke-width: 2.2; }
-.mm-dot { fill: var(--green-mid); stroke: var(--surface); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.mm-dot-sel { fill: var(--green); }
-body.dark .mm-dot-sel { fill: var(--green-mid); }
-.mm-svg .mm-dot.mm-dot-next { fill: var(--surface); stroke: var(--text-muted); stroke-width: 1.5; }
-.mm-svg .mm-dot.mm-dot-next.mm-dot-sel { stroke: var(--text); stroke-width: 2; }
-.mm-home { fill: var(--text); stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.mm-lbl { fill: var(--text-muted); stroke: var(--surface); paint-order: stroke; stroke-linejoin: round; font-family: var(--font-body); font-weight: 500; pointer-events: none; }
-.mm-lbl-sel, .mm-lbl-home { fill: var(--text); font-weight: 700; }
-.mm-hit { fill: transparent; cursor: pointer; }
-body.dark .mm-map, body.dark .mm-water, body.dark .mm-lake { fill: color-mix(in srgb, var(--blue) 14%, var(--bg)); background: color-mix(in srgb, var(--blue) 14%, var(--bg)); }
-body.dark .mm-land { fill: color-mix(in srgb, var(--text) 11%, var(--surface)); stroke: color-mix(in srgb, var(--text) 24%, var(--surface)); }
-body.dark .mm-border { stroke: color-mix(in srgb, var(--text) 30%, var(--surface)); }
-body.dark .mm-state { stroke: color-mix(in srgb, var(--text) 17%, var(--surface)); }
+.mm-globe { position: relative; margin: 0 -20px; }
+#milesGlobe { display: block; width: 100%; height: min(300px, 80vw, 40vh); touch-action: none; cursor: grab; }
+#milesGlobe:active { cursor: grabbing; }
+.mm-globe .mm-map-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; font-size: .8rem; color: var(--text-muted); text-align: center; }
+.mm-hint { position: absolute; right: 20px; bottom: 0; font-size: .66rem; color: var(--text-faint); pointer-events: none; }
+.mm-player { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.mm-player[hidden], .mm-hint[hidden], .mm-next[hidden] { display: none; }
+.mm-play { flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--green); color: #fff; font-size: .92rem; font-weight: 700; cursor: pointer; display: grid; place-items: center; -webkit-appearance: none; appearance: none; padding: 0; }
+.mm-ctr { flex-shrink: 0; min-width: 104px; font-size: .78rem; color: var(--text-muted); }
+.mm-ctr b { display: block; font-family: var(--font-data); font-size: .98rem; color: var(--text); }
+.mm-scrub { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--green-mid) var(--p, 100%), var(--border) var(--p, 100%)); outline: none; margin: 0; }
+.mm-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); border: 2px solid var(--green-mid); cursor: pointer; }
+.mm-scrub::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--surface); border: 2px solid var(--green-mid); cursor: pointer; }
 .mm-cap { min-height: 1.3em; margin-top: 8px; font-size: .8rem; color: var(--text-muted); text-align: center; }
 .mm-cap b { color: var(--text); }
 .mm-next { display: block; width: 100%; -webkit-appearance: none; appearance: none; font: inherit; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin: 4px 0 6px; cursor: pointer; }
-div.mm-next { cursor: default; }
 .mm-next.on { border-color: var(--text-muted); }
 .mm-next-top { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; font-weight: 600; }
 .mm-next-top b { font-family: var(--font-data); white-space: nowrap; }
@@ -2227,6 +2213,9 @@ div.mm-next { cursor: default; }
 .mm-row.on { background: color-mix(in srgb, var(--green) 12%, transparent); border-radius: 10px; border-top-color: transparent; }
 .mm-row.on + .mm-row { border-top-color: transparent; }
 .mm-row-world { cursor: default; }
+.mm-row { transition: opacity .25s; }
+.mm-row.ahead { opacity: .3; }
+.mm-next.mm-next-world { cursor: default; }
 .mm-date { flex: 0 0 auto; min-width: 4.4em; font-size: .76rem; color: var(--text-muted); }
 .mm-name { flex: 1; min-width: 0; font-weight: 600; }
 .mm-mi { flex-shrink: 0; font-family: var(--font-data); font-size: .8rem; color: var(--text-muted); }
