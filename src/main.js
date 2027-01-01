@@ -19,7 +19,7 @@ import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
 import { buildGearList, alignGearWithFuel, airFeels } from './lib/gear.js';
 import { bestRideWindow, rideStarts } from './lib/window.js';
-import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide } from './lib/plan.js';
+import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide, onRide } from './lib/plan.js';
 import html2canvas from 'html2canvas-pro';
 
 // Build id baked in at build time (Vite `define`); 'dev' in un-built contexts.
@@ -3747,6 +3747,17 @@ function renderGlanceable(current, hourly, score) {
 
   // A ride the rider picked in Prep takes this line until it starts.
   const indoor = appState.rideType === 'stationary' || appState.bikeType === 'stationary';
+  // A picked ride that's under way: when it's back and whether it stays dry,
+  // not the next window. The after-ride card takes over at the finish.
+  const riding = indoor ? null : onRide(getRideSnapshot(), appState.weather?.hourly, locationWall());
+  if (riding) {
+    const w = riding.wet;
+    const ahead = !w ? 'Dry to the finish'
+      : w.from.slice(0, 13) <= locationWall().slice(0, 13) ? `${WET_WORD[w.kind]} now`
+      : `${WET_WORD[w.kind]} from ${fmtHourOnly(w.from)}`;
+    el.innerHTML = '<div class="gl-plan-line" style="cursor:default">\u{1F4CC} Your ride is under way \u00b7 back by <span class="gl-time">' + fmtClock(riding.finish) + '</span> \u00b7 <b style="color:' + (w ? 'var(--band-caution)' : 'var(--band-great)') + '">' + escHtml(ahead) + '</b></div>' + heatWarning + stormWarning + aqiWarning;
+    return;
+  }
   const plan = indoor ? null : computePlan();
   if (plan?.picked && plan.w) {
     const pv = plan.verdict;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide } from '../src/lib/plan.js';
+import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide, onRide } from '../src/lib/plan.js';
 import { bestRideWindow, rideStarts } from '../src/lib/window.js';
 
 const D = '2027-01-06';
@@ -143,5 +143,25 @@ describe('after the ride', () => {
     const e = logEntryFromRide(snap, 'great', { id: 1, location: 'Chicago', icon: '☁️', label: 'Overcast' });
     expect(e).toMatchObject({ id: 1, date: `${D}T12:00:00`, distanceMi: 30, distanceVal: 30, distanceUnit: 'mi', durationMins: 113, feel: 'great', rideType: 'road', tempF: 42, weatherIcon: '☁️', source: 'plan' });
     expect(logEntryFromRide({ ...snap, unit: 'km' }, 'good', { id: 2 }).distanceVal).toBe(48.3);
+  });
+});
+
+describe('onRide — the picked ride is under way', () => {
+  const snap = { date: D, start: `${D}T12:00`, finish: `${D}T13:53` };
+  it('only between start and finish', () => {
+    expect(onRide(snap, day(), `${D}T11:59`)).toBeNull();
+    expect(onRide(snap, day(), `${D}T12:00`)).toMatchObject({ finish: `${D}T13:53`, minsLeft: 113, wet: null });
+    expect(onRide(snap, day(), `${D}T13:10`)).toMatchObject({ minsLeft: 43 });
+    expect(onRide(snap, day(), `${D}T13:53`)).toBeNull();
+    expect(onRide({ ...snap, answered: true }, day(), `${D}T12:30`)).toBeNull();
+    expect(onRide(null, day(), `${D}T12:30`)).toBeNull();
+  });
+  it('names rain still ahead before the finish', () => {
+    expect(onRide(snap, day({ 13: { c: 61 } }), `${D}T12:20`).wet).toEqual({ kind: 'rain', from: `${D}T13:00` });
+  });
+  it('counts the current hour, ignores rain that has passed or comes after', () => {
+    expect(onRide(snap, day({ 12: { c: 53 } }), `${D}T12:40`).wet).toEqual({ kind: 'drizzle', from: `${D}T12:00` });
+    expect(onRide(snap, day({ 12: { c: 61 } }), `${D}T13:05`).wet).toBeNull();
+    expect(onRide(snap, day({ 14: { c: 95 } }), `${D}T12:20`).wet).toBeNull();
   });
 });

@@ -152,6 +152,25 @@ export function ridePrompt(snap, log, now, { windowH = 36, earlyH = 2 } = {}) {
   return { snap, entry: null };
 }
 
+// Is the picked ride under way? Between its start and finish returns
+// { finish, minsLeft, wet }, where wet is rain, snow or storms still ahead
+// before the finish ({ kind, from }, from = the first wet hour, which may be
+// the current one) or null when it stays dry. Otherwise null.
+export function onRide(snap, hourly, now) {
+  if (!snap?.start || !snap?.finish || snap.answered || !now) return null;
+  const t = wallMs(now), fin = wallMs(snap.finish);
+  if (t < wallMs(snap.start) || t >= fin) return null;
+  const thisHour = now.slice(0, 13);
+  const ahead = [];
+  (hourly?.time || []).forEach((ht, i) => {
+    if (ht.slice(0, 13) >= thisHour && wallMs(ht) < fin && isWetCode(hourly.weather_code?.[i])) ahead.push(i);
+  });
+  return {
+    finish: snap.finish, minsLeft: Math.round((fin - t) / 60000),
+    wet: ahead.length ? { kind: wetKind(ahead.map(i => hourly.weather_code[i])), from: hourly.time[ahead[0]] } : null,
+  };
+}
+
 // The log entry for a planned ride, in the same shape as a manually logged one.
 export function logEntryFromRide(snap, feel, { id, location = null, icon = '🚲', label = null } = {}) {
   const mi = snap.distanceMi || null;
