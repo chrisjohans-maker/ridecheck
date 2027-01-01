@@ -7,7 +7,7 @@ import { locationNow as _locationNow } from './lib/time.js';
 import { FOOD_DB, matchFood } from './lib/food.js';
 import { estimateDuration as _estimateDuration, getDurationBucket } from './lib/duration.js';
 import { buildFuelingPlan, buildNutritionPlan } from './lib/fueling.js';
-import { weatherPenalty } from './lib/scoring.js';
+import { scoreHour, weatherPenalty, hourInputs, daylightPenalty } from './lib/scoring.js';
 import { summarizeNowcast } from './lib/nowcast.js';
 import { windStrategy, latestSafeStart } from './lib/advice.js';
 import { computeInsights } from './lib/insights.js';
@@ -850,24 +850,15 @@ function calcBestWindow(hourly) {
     if (tDate !== nowDate) continue;
     // Only future hours (current hour is borderline — include if just started)
     if (tHour <= nowHour) continue;
-    // Only daylight hours
-    if (tHour < sunriseH || tHour > sunsetH) continue;
+    // Only daylight hours; the sunset hour and the one before it take a penalty
+    const dusk = daylightPenalty(tHour, sunriseH, sunsetH);
+    if (dusk === null) continue;
 
-    const fl   = hourly.apparent_temperature?.[i] ?? hourly.temperature_2m?.[i] ?? 65;
-    const wind = hourly.wind_speed_10m?.[i] ?? 0;
-    const pop  = hourly.precipitation_probability?.[i] ?? 0;
-    const code = hourly.weather_code?.[i] ?? 0;
-    const humid = hourly.relative_humidity_2m?.[i] ?? 50;
-    const uv   = hourly.uv_index?.[i] ?? 0;
+    const inp  = hourInputs(hourly, i);
+    const { fl, wind, pop, code } = inp;
 
-    let score = 100;
-
-    // Shared weather brackets (temp/humidity/wind/precip/rain-prob/sky/UV) — see src/lib/scoring.js
-    score += weatherPenalty({ fl, humid, wind, code, pop, uv });
-
-    // Near sunset
-    if (tHour >= sunsetH) score -= 15;
-    else if (tHour >= sunsetH - 1) score -= 5;
+    // Shared per-hour scorer — see src/lib/scoring.js
+    const score = 100 + weatherPenalty(inp) + dusk;
 
     scored.push({
       time: t,
@@ -1165,7 +1156,7 @@ async function fetchWeather(lat, lon) {
   const modelParam = '';
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
     `&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m,precipitation,uv_index` +
-    `&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,wind_direction_10m,relative_humidity_2m,uv_index` +
+    `&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m,uv_index` +
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,wind_speed_10m_max,sunrise,sunset,uv_index_max,relative_humidity_2m_max` +
     `&minutely_15=precipitation&forecast_minutely_15=8` + // next 2 hrs (HRRR in N. America) for the next-hour nowcast
     `&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8${modelParam}`;
@@ -3405,31 +3396,18 @@ function openForecastDayDetail(dayIndex) {
   // Slice hourly data for this specific day — use string match to avoid timezone bugs
   const dayStr = d.t; // e.g. "2026-06-19"
 
-  const dayHourly = {
-    time:                     [],
-    apparent_temperature:     [],
-    temperature_2m:           [],
-    weather_code:             [],
-    precipitation_probability:[],
-    wind_speed_10m:           [],
-    wind_direction_10m:       [],
-  };
+  // Every hourly field for this day (the shared scorer needs humidity, UV and
+  // gusts too, not just what the rows below display).
+  const idx = [];
+  hourly.time.forEach((t, i) => { if (t.startsWith(dayStr)) idx.push(i); });
+  const dayHourly = {};
+  for (const k of Object.keys(hourly)) {
+    if (Array.isArray(hourly[k])) dayHourly[k] = idx.map(i => hourly[k][i]);
+  }
+  dayHourly.apparent_temperature = idx.map(i => hourly.apparent_temperature?.[i] ?? hourly.temperature_2m[i]);
 
-  hourly.time.forEach((t, i) => {
-    if (t.startsWith(dayStr)) {
-      dayHourly.time.push(t);
-      dayHourly.apparent_temperature.push(hourly.apparent_temperature?.[i] ?? hourly.temperature_2m[i]);
-      dayHourly.temperature_2m.push(hourly.temperature_2m[i]);
-      dayHourly.weather_code.push(hourly.weather_code[i]);
-      dayHourly.precipitation_probability.push(hourly.precipitation_probability[i] ?? 0);
-      dayHourly.wind_speed_10m.push(hourly.wind_speed_10m[i] ?? 0);
-      dayHourly.wind_direction_10m.push(hourly.wind_direction_10m?.[i] ?? 0);
-    }
-  });
-
-  // For future days, remove the "must be in future" filter from calcBestWindow
-  // by temporarily faking the time — use a modified version
-  const best = calcBestWindowForDay(dayHourly);
+  const daily = appState.weather?.daily;
+  const best = calcBestWindowForDay(dayHourly, daily?.sunrise?.[dayIndex], daily?.sunset?.[dayIndex]);
 
   // Build sheet content
   const dayDate  = new Date(d.t + 'T12:00:00');
@@ -3517,25 +3495,22 @@ function openForecastDayDetail(dayIndex) {
   } catch(e) { console.error('Forecast detail error:', e); }
 }
 
-// calcBestWindow variant that works for any day (ignores past filter)
-function calcBestWindowForDay(hourly, dayStart) {
+// Best window for any day (no "must be in the future" filter). Same per-hour
+// scorer and daylight rule as calcBestWindow — it used to run its own cruder
+// brackets and treat 6 AM–8 PM as daylight all year.
+function calcBestWindowForDay(hourly, sunriseRaw, sunsetRaw) {
   if (!hourly?.time?.length) return null;
-  const scored = hourly.time.map((t, i) => {
+  const sunriseH = sunriseRaw ? new Date(sunriseRaw).getHours() : 6;
+  const sunsetH  = sunsetRaw  ? new Date(sunsetRaw).getHours()  : 20;
+  const scored = [];
+  hourly.time.forEach((t, i) => {
     const time = new Date(t);
-    const fl   = hourly.apparent_temperature?.[i] ?? hourly.temperature_2m[i];
-    const wind = hourly.wind_speed_10m[i] ?? 0;
-    const pop  = hourly.precipitation_probability[i] ?? 0;
-    const wmo  = WMO_CODES[hourly.weather_code[i]] || {};
-    let score  = 100;
-    if (fl < 32 || fl > 100) score -= 40;
-    else if (fl < 45 || fl > 90) score -= 20;
-    if (wind > 25) score -= 30; else if (wind > 15) score -= 15;
-    if (pop > 60) score -= 30; else if (pop > 30) score -= 15;
-    if (wmo.rain) score -= 20;
-    const h = time.getHours();
-    if (h < 6 || h > 20) score -= 50;
-    return { time, fl, wind, pop, wmo, score: Math.max(0, score), wind_dir: hourly.wind_direction_10m?.[i] };
-  }).filter(Boolean);
+    const dusk = daylightPenalty(time.getHours(), sunriseH, sunsetH);
+    if (dusk === null) return; // dark — not a riding window
+    const inp = hourInputs(hourly, i);
+    const score = Math.max(0, Math.min(100, 100 + weatherPenalty(inp) + dusk));
+    scored.push({ time, fl: inp.fl, wind: inp.wind, pop: inp.pop, wmo: WMO_CODES[inp.code] || {}, score, wind_dir: hourly.wind_direction_10m?.[i] });
+  });
 
   if (!scored.length) return null;
   const best = scored.reduce((a, b) => a.score > b.score ? a : b);
@@ -4477,98 +4452,29 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ─── CONFIDENCE ───────────────────────────────────────────────
-function calcConfidence(current, hourly, daily) {
+function calcConfidence(current, hourly, daily = appState.weather?.daily) {
   if (!current) return { score: 0, factors: [] };
 
-  const fl    = current.apparent_temperature ?? current.temperature_2m ?? 65;
-  const wind  = current.wind_speed_10m ?? 0;
-  const gusts = current.wind_gusts_10m ?? 0;
-  const humid = current.relative_humidity_2m ?? 50;
-  const code  = current.weather_code ?? 0;
-  const uv    = current.uv_index ?? 0;
-  const wmo   = WMO_CODES[code] || {};
+  const fl = current.apparent_temperature ?? current.temperature_2m ?? 65;
 
-  let score = 100;
-  const factors = [];
+  // Rain chance for the current hour (the current block has no probability).
+  const nowHour = locationNow().hour;
+  const hrIdx = hourly?.time?.findIndex(t => new Date(t).getHours() === nowHour);
+  const pop = hrIdx >= 0 ? (hourly.precipitation_probability?.[hrIdx] ?? 0) : 0;
 
-  // ── TEMPERATURE (feels-like) ──
-  const airTemp = current.temperature_2m ?? fl;
-  // On-bike wind chill below 60°F. NWS wind-chill formula in imperial units
-  // (T in °F, V in mph) — V is ground wind plus ~15 mph of self-generated
-  // wind from riding, which is what actually chills a moving cyclist.
-  let effectiveFL = fl;
-  if (airTemp < 60) {
-    const cyclingWind = wind + 15; // mph: ground wind + ~15mph cycling speed
-    const v016 = Math.pow(cyclingWind, 0.16);
-    const bikeChill = 35.74 + 0.6215 * airTemp - 35.75 * v016 + 0.4275 * airTemp * v016;
-    if (bikeChill < fl - 3) {
-      effectiveFL = Math.min(fl, bikeChill);
-      factors.push({ text: `Feels ${Math.round(effectiveFL)}°F on the bike`, level: 'warn' });
-    }
-  }
-
-  if (effectiveFL >= 55 && effectiveFL <= 75)       { /* sweet spot — no penalty */ }
-  else if (effectiveFL > 75 && effectiveFL <= 80)   { score -= 3; }
-  else if (effectiveFL >= 50 && effectiveFL < 55)   { score -= 3; }
-  else if (effectiveFL > 80 && effectiveFL <= 85)   { score -= 8; factors.push({ text: 'Warm — hydrate extra', level: 'warn' }); }
-  else if (effectiveFL >= 45 && effectiveFL < 50)   { score -= 8; factors.push({ text: 'Cool — arm/leg warmers', level: 'warn' }); }
-  else if (effectiveFL > 85 && effectiveFL <= 90)   { score -= 16; factors.push({ text: 'Hot — ride early or late', level: 'bad' }); }
-  else if (effectiveFL >= 38 && effectiveFL < 45)   { score -= 18; factors.push({ text: 'Cold — full layers needed', level: 'warn' }); }
-  else if (effectiveFL > 90 && effectiveFL <= 95)   { score -= 28; factors.push({ text: 'Very hot — heat risk', level: 'bad' }); }
-  else if (effectiveFL >= 32 && effectiveFL < 38)   { score -= 28; factors.push({ text: 'Very cold — ice hazard', level: 'bad' }); }
-  else if (effectiveFL > 95)                        { score -= 45; factors.push({ text: 'Extreme heat — consider skipping', level: 'bad' }); }
-  else if (effectiveFL < 32)                        { score -= 40; factors.push({ text: 'Freezing — icy roads likely', level: 'bad' }); }
-
-  // ── HUMIDITY (standalone) ──
-  if (humid > 85)      { score -= 12; factors.push({ text: `${humid}% humidity — oppressive`, level: 'bad' }); }
-  else if (humid > 75) { score -= 8;  factors.push({ text: `${humid}% humidity — uncomfortable`, level: 'warn' }); }
-  else if (humid > 65) { score -= 5;  factors.push({ text: `${humid}% humidity — sticky`, level: 'warn' }); }
-  else if (humid > 50) { score -= 2; }
-
-  // ── HUMIDITY x HEAT (additional penalty) ──
-  if (effectiveFL > 90 && humid > 50)      { score -= 15; factors.push({ text: 'Dangerous heat + humidity combo', level: 'bad' }); }
-  else if (effectiveFL > 85 && humid > 60) { score -= 10; }
-  else if (effectiveFL > 80 && humid > 70) { score -= 8; }
-
-  // ── WIND ──
-  if (wind < 10)       { /* calm — ideal/excellent */ }
-  else if (wind < 16)  { score -= 5;  factors.push({ text: `${Math.round(wind)} mph wind — noticeable`, level: 'warn' }); }
-  else if (wind < 20)  { score -= 14; factors.push({ text: `${Math.round(wind)} mph wind — hard work`, level: 'warn' }); }
-  else if (wind < 25)  { score -= 25; factors.push({ text: `${Math.round(wind)} mph wind — exhausting`, level: 'bad' }); }
-  else                 { score -= 40; factors.push({ text: `${Math.round(wind)} mph wind — dangerous`, level: 'bad' }); }
-
-  // ── GUSTS ──
-  if (gusts > 35)      { score -= 12; factors.push({ text: `Gusts to ${Math.round(gusts)} mph`, level: 'bad' }); }
-  else if (gusts > 25) { score -= 5;  factors.push({ text: `Gusts to ${Math.round(gusts)} mph`, level: 'warn' }); }
-
-  // ── PRECIPITATION ──
-  if ([95,96,99].includes(code))      { score -= 50; factors.push({ text: 'Thunderstorms — stay inside', level: 'bad' }); }
-  else if ([56,57,66,67].includes(code)) { score -= 50; factors.push({ text: 'Freezing rain / ice — do not ride', level: 'bad' }); }
-  else if ([65,82].includes(code))    { score -= 35; factors.push({ text: 'Heavy rain', level: 'bad' }); }
-  else if ([63,81].includes(code))    { score -= 25; factors.push({ text: 'Rain', level: 'bad' }); }
-  else if ([55].includes(code))       { score -= 18; factors.push({ text: 'Heavy drizzle', level: 'warn' }); }
-  else if ([51,53,61,80].includes(code)) { score -= 12; factors.push({ text: 'Light rain/drizzle', level: 'warn' }); }
-  else if ([71,73,75].includes(code)) { score -= 45; factors.push({ text: 'Snow', level: 'bad' }); }
-  else if ([45,48].includes(code))    { score -= 12; factors.push({ text: 'Fog — reduced visibility', level: 'warn' }); }
-
-  // ── RAIN PROBABILITY (current hour) ──
-  if (![51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99,71,73,75].includes(code)) {
-    const hour = locationNow().hour;
-    const hrIdx = hourly?.time?.findIndex(t => new Date(t).getHours() === hour);
-    const pop = hrIdx >= 0 ? (hourly.precipitation_probability?.[hrIdx] ?? 0) : 0;
-    if (pop > 70)      { score -= 22; factors.push({ text: `${pop}% rain chance`, level: 'bad' }); }
-    else if (pop > 50) { score -= 15; factors.push({ text: `${pop}% rain chance`, level: 'warn' }); }
-    else if (pop > 30) { score -= 8;  factors.push({ text: `${pop}% rain chance`, level: 'warn' }); }
-    else if (pop > 10) { score -= 3; }
-  }
-
-  // ── SKY CONDITIONS ──
-  if (code === 0)      { score += 2; } // clear sky — tiny bonus
-  else if (code === 3) { score -= 3; factors.push({ text: 'Overcast skies', level: 'warn' }); }
-
-  // ── UV ──
-  if (uv >= 8)         { score -= 8; factors.push({ text: `Very high UV (${uv}) — sunscreen essential`, level: 'warn' }); }
-  else if (uv >= 6)    { score -= 3; factors.push({ text: `High UV (${uv})`, level: 'warn' }); }
+  // Shared per-hour scorer — the same one the forecast and best-window use
+  // (src/lib/scoring.js), so "right now" and "today" can't disagree.
+  const { delta, factors } = scoreHour({
+    airTemp: current.temperature_2m ?? fl,
+    fl,
+    humid: current.relative_humidity_2m ?? 50,
+    wind:  current.wind_speed_10m ?? 0,
+    gusts: current.wind_gusts_10m ?? 0,
+    code:  current.weather_code ?? 0,
+    pop,
+    uv:    current.uv_index ?? 0,
+  });
+  let score = 100 + delta;
 
   // ── DAYLIGHT ──
   const hour = locationNow().hourF;
@@ -4743,16 +4649,8 @@ function renderWeekForecast(daily) {
         const hour = new Date(ht).getHours();
         if (hour < 5 || hour > 21) return; // skip overnight
         
-        const fl = hourly.apparent_temperature?.[hi] ?? hourly.temperature_2m[hi];
-        const windH = hourly.wind_speed_10m[hi] ?? 0;
-        const codeH = hourly.weather_code[hi] ?? 0;
-        const pop = hourly.precipitation_probability[hi] ?? 0;
-        const humidH = hourly.relative_humidity_2m?.[hi] ?? 50;
-        const uvH = hourly.uv_index?.[hi] ?? 0;
-        
-        let hs = 100;
-        // Shared weather brackets — see src/lib/scoring.js
-        hs += weatherPenalty({ fl, humid: humidH, wind: windH, code: codeH, pop, uv: uvH });
+        // Shared per-hour scorer — see src/lib/scoring.js
+        const hs = 100 + weatherPenalty(hourInputs(hourly, hi));
         hourScores.push(Math.max(0, Math.min(100, hs)));
       });
       
