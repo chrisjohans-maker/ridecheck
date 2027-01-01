@@ -26,10 +26,16 @@ const MAX_CODE_ATTEMPTS = 5;                     // lock a code after this many 
 const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000; // a device stays signed in ~1yr
 const MAX_RIDES = 5000;                           // matches the client log cap
 
-// Netlify Blobs is zero-config in the runtime; loaded lazily so tests inject a
-// fake store. One store, prefixed keys: token:* / sess:* / log:*.
-async function syncStore() {
-  const { getStore } = await import('@netlify/blobs');
+// Netlify Blobs, loaded lazily so tests inject a fake store. One store,
+// prefixed keys: token:* / sess:* / log:*. This is a Lambda-style handler, so
+// Blobs' settings arrive in the event and connectLambda() has to hand them
+// over; without it every call failed with "The environment has not been
+// configured to use Netlify Blobs". (v2 functions, like reach.mjs, get them
+// automatically.) Reads are eventually consistent: a change can take up to a
+// minute to reach every region, and sync pulls again on the next open.
+async function syncStore(event) {
+  const { getStore, connectLambda } = await import('@netlify/blobs');
+  if (event && event.blobs) connectLambda(event);
   return getStore('ridecheck-sync');
 }
 
@@ -145,7 +151,7 @@ async function handler(event) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers, body: '' };
   try {
     const crypto = await import('node:crypto');
-    const store = await syncStore();
+    const store = await syncStore(event);
     const proto = event.headers?.['x-forwarded-proto'] || 'https';
     const host = event.headers?.host || '';
     const res = await handle({
