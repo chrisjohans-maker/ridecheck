@@ -1,84 +1,77 @@
 import { describe, it, expect } from 'vitest';
-import { mergeHourlyNWS } from '../src/lib/weather-merge.js';
+import { overlayByTime, withNBM, NBM_HOURLY } from '../src/lib/weather-merge.js';
 
-// Open-Meteo: full day from midnight, carries uv_index (NWS has none).
-function omDay() {
+// Real Open-Meteo time format: "YYYY-MM-DDTHH:MM" (no seconds). The old NWS
+// merge tests wrote "T05:00:00" on both sides and passed while production
+// matched zero hours — so these fixtures use the format the API actually sends.
+const hours = (day, from, n) => Array.from({ length: n }, (_, k) => `${day}T${String(from + k).padStart(2, '0')}:00`);
+
+function bestMatch() {
+  const time = [...hours('2027-01-01', 0, 24), ...hours('2027-01-02', 0, 24)];
   return {
-    time: ['2026-08-19T05:00:00', '2026-08-19T06:00:00', '2026-08-19T07:00:00', '2026-08-19T08:00:00'],
-    temperature_2m: [60, 62, 64, 66],
-    apparent_temperature: [59, 61, 63, 65],
-    weather_code: [0, 0, 1, 2],
-    precipitation_probability: [0, 0, 5, 10],
-    wind_speed_10m: [3, 4, 5, 6],
-    wind_direction_10m: [180, 185, 190, 200],
-    relative_humidity_2m: [70, 68, 65, 60],
-    uv_index: [0, 1, 2, 3],
+    hourly: {
+      time,
+      temperature_2m: time.map(() => 40), apparent_temperature: time.map(() => 35), relative_humidity_2m: time.map(() => 80),
+      wind_speed_10m: time.map(() => 6), wind_gusts_10m: time.map(() => 12), weather_code: time.map(() => 2), uv_index: time.map(() => 1),
+    },
+    daily: { time: ['2027-01-01', '2027-01-02'], temperature_2m_max: [41, 42], apparent_temperature_max: [36, 37], uv_index_max: [2, 2], sunrise: ['2027-01-01T07:18', '2027-01-02T07:18'] },
+  };
+}
+function nbm() {
+  const time = [...hours('2027-01-01', 0, 24), ...hours('2027-01-02', 0, 24)];
+  return {
+    hourly: { time, temperature_2m: time.map(() => 44), apparent_temperature: time.map(() => 39), relative_humidity_2m: time.map(() => 70),
+      wind_speed_10m: time.map(() => 15), weather_code: time.map(() => 61) },
+    daily: { time: ['2027-01-01', '2027-01-02'], temperature_2m_max: [45, 46], apparent_temperature_max: [40, 41] },
   };
 }
 
-// NWS: more accurate, but starts at the CURRENT hour (07:00 here) — no earlier hours.
-function nwsFromSeven() {
-  return {
-    time: ['2026-08-19T07:00:00', '2026-08-19T08:00:00'],
-    temperature_2m: [72, 74],
-    apparent_temperature: [72, 74],
-    weather_code: [3, 3],
-    precipitation_probability: [40, 45],
-    wind_speed_10m: [15, 18],
-    wind_direction_10m: [250, 255],
-    relative_humidity_2m: [55, 50],
-  };
-}
-
-describe('mergeHourlyNWS', () => {
-  it('keeps Open-Meteo full-day axis so early hours survive (Today bug)', () => {
-    const merged = mergeHourlyNWS(omDay(), nwsFromSeven());
-    // All 4 OM hours remain, including the two before NWS begins.
-    expect(merged.time).toEqual(omDay().time);
-    expect(merged.time.length).toBe(4);
-    // 05:00 / 06:00 keep Open-Meteo values (NWS had nothing to say).
-    expect(merged.temperature_2m[0]).toBe(60);
-    expect(merged.wind_speed_10m[1]).toBe(4);
+describe('withNBM', () => {
+  it('replaces temperature, feels-like and humidity from tomorrow on — today stays best_match', () => {
+    const w = withNBM(bestMatch(), nbm(), '2027-01-01');
+    const h = w.hourly, i = h.time.indexOf('2027-01-02T10:00'), k = h.time.indexOf('2027-01-01T10:00');
+    expect([h.temperature_2m[i], h.apparent_temperature[i], h.relative_humidity_2m[i]]).toEqual([44, 39, 70]);
+    expect([h.temperature_2m[k], h.apparent_temperature[k], h.relative_humidity_2m[k]]).toEqual([40, 35, 80]);
+    expect(h.time.indexOf('2027-01-02T00:00')).toBe(24);
+    expect(h.temperature_2m[23]).toBe(40);                 // 11 PM today: still best_match
+    expect(h.temperature_2m[24]).toBe(44);                 // midnight: NBM
   });
-
-  it('overlays NWS values where the hour overlaps (NWS is more accurate)', () => {
-    const merged = mergeHourlyNWS(omDay(), nwsFromSeven());
-    // 07:00 / 08:00 take NWS temp, wind, code, pop.
-    expect(merged.temperature_2m[2]).toBe(72);
-    expect(merged.temperature_2m[3]).toBe(74);
-    expect(merged.wind_speed_10m[2]).toBe(15);
-    expect(merged.wind_direction_10m[3]).toBe(255);
-    expect(merged.weather_code[2]).toBe(3);
-    expect(merged.precipitation_probability[3]).toBe(45);
+  it('never takes NBM wind, gusts, weather code or UV', () => {
+    const h = withNBM(bestMatch(), nbm(), '2027-01-01').hourly;
+    expect(new Set(h.wind_speed_10m)).toEqual(new Set([6]));
+    expect(new Set(h.weather_code)).toEqual(new Set([2]));
+    expect(new Set(h.uv_index)).toEqual(new Set([1]));
+    expect(NBM_HOURLY).not.toContain('weather_code');
   });
-
-  it('keeps uv_index index-aligned with time (the silent scoring bug)', () => {
-    const merged = mergeHourlyNWS(omDay(), nwsFromSeven());
-    // uv_index only exists on OM. It must stay on OM's axis, so uv_index[i]
-    // still describes time[i] for every i.
-    expect(merged.uv_index).toEqual([0, 1, 2, 3]);
-    expect(merged.uv_index.length).toBe(merged.time.length);
-    // The 08:00 hour: NWS temp but still OM's uv for that same hour.
-    expect(merged.temperature_2m[3]).toBe(74); // from NWS
-    expect(merged.uv_index[3]).toBe(3);        // from OM, same index
+  it('daily: hi/lo from tomorrow on; UV and sunrise untouched', () => {
+    const d = withNBM(bestMatch(), nbm(), '2027-01-01').daily;
+    expect(d.temperature_2m_max).toEqual([41, 46]);
+    expect(d.apparent_temperature_max).toEqual([36, 41]);
+    expect(d.uv_index_max).toEqual([2, 2]);
+    expect(d.sunrise).toEqual(bestMatch().daily.sunrise);
   });
-
-  it('does not mutate the input arrays', () => {
-    const om = omDay();
-    mergeHourlyNWS(om, nwsFromSeven());
-    expect(om.temperature_2m[2]).toBe(64); // unchanged despite NWS overlay
+  it('does nothing without NBM (outside CONUS, or the request failed)', () => {
+    const w = bestMatch();
+    expect(withNBM(w, null, '2027-01-01')).toBe(w);
   });
-
-  it('handles missing/empty series gracefully', () => {
-    expect(mergeHourlyNWS(null, nwsFromSeven())).toEqual(nwsFromSeven());
-    expect(mergeHourlyNWS(omDay(), null)).toEqual(omDay());
-    expect(mergeHourlyNWS(omDay(), { time: [] })).toEqual(omDay());
+  it('does not mutate its inputs', () => {
+    const w = bestMatch(); withNBM(w, nbm(), '2027-01-01');
+    expect(w.hourly.temperature_2m[30]).toBe(40);
   });
+});
 
-  it('skips null NWS readings so a gap does not blow away OM data', () => {
-    const nws = nwsFromSeven();
-    nws.wind_speed_10m[0] = null; // NWS reports no wind for 07:00
-    const merged = mergeHourlyNWS(omDay(), nws);
-    expect(merged.wind_speed_10m[2]).toBe(5); // falls back to OM's 07:00 value
+describe('overlayByTime', () => {
+  it('skips nulls in the overlay (NBM has gaps near coasts/borders)', () => {
+    const base = { time: ['a', 'b'], x: [1, 2] }, over = { time: ['a', 'b'], x: [null, 9] };
+    expect(overlayByTime(base, over, ['x']).x).toEqual([1, 9]);
+  });
+  it('keeps the base axis when the overlay starts later or is shorter', () => {
+    const base = { time: ['2027-01-01T05:00', '2027-01-01T06:00', '2027-01-01T07:00'], x: [1, 2, 3] };
+    const over = { time: ['2027-01-01T07:00'], x: [30] };
+    expect(overlayByTime(base, over, ['x'])).toEqual({ time: base.time, x: [1, 2, 30] });
+  });
+  it('matches nothing across formats — the bug the old merge had', () => {
+    const base = { time: ['2027-01-01T05:00'], x: [1] }, over = { time: ['2027-01-01T05:00:00'], x: [9] };
+    expect(overlayByTime(base, over, ['x']).x).toEqual([1]);
   });
 });
