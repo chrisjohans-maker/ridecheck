@@ -44,16 +44,19 @@ function dayHours(hourly, { date, sunrise, sunset, marginMin = 15 }) {
   return { day, latestFinish };
 }
 
-// Score a ride of `len` minutes starting at day[k]; null if the hours aren't contiguous daylight.
-function evalAt(day, k, len) {
-  const n = Math.ceil(len / 60);
+// Score a ride of `len` minutes starting `off` minutes into day[k]'s hour; null
+// if the hours aren't contiguous daylight. Each hour weighs the minutes ridden in it.
+function evalAt(day, k, len, off = 0) {
+  const n = Math.ceil((off + len) / 60);
   if (k < 0 || k + n > day.length || day[k + n - 1].h - day[k].h !== n - 1) return null;
-  const hours = day.slice(k, k + n).map((d, j) => ({ ...d, m: Math.min(60, len - 60 * j) }));
+  const hours = day.slice(k, k + n).map((d, j) => {
+    const from = Math.max(0, off - 60 * j), to = Math.min(60, off + len - 60 * j);
+    return { ...d, m: to - from };
+  });
   return { hours, score: hours.reduce((a, d) => a + d.s * d.m, 0) / len };
 }
 
-function shape(best, len, fits) {
-  const start = best.hours[0].t;
+function shape(best, len, fits, start = best.hours[0].t) {
   return {
     fits, mins: len, score: Math.round(best.score),
     start, finish: addMinutes(start, len), startHour: best.hours[0].h,
@@ -78,7 +81,10 @@ export function rideStarts(hourly, { date, sunrise, sunset, mins, fromHour = 0, 
 // Returns null when no daylight hour is left to start in. When the ride is longer
 // than the daylight left, returns the best window that does fit, with fits: false
 // and its (shorter) length in `mins`.
-export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour = 0, marginMin = 15 } = {}) {
+// `nowF` (today only, location decimal hour): when no on-the-hour start fits any
+// more but the ride still fits if you leave now, the window starts now (rounded
+// up to 5 minutes) with now: true — the same answer as the latest-start tip.
+export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour = 0, marginMin = 15, nowF = null } = {}) {
   if (!hourly?.time?.length || !date || !(mins > 0)) return null;
   const { day, latestFinish } = dayHours(hourly, { date, sunrise, sunset, marginMin });
   const firstStart = day.findIndex(d => d.h >= fromHour);
@@ -95,6 +101,12 @@ export function bestRideWindow(hourly, { date, sunrise, sunset, mins, fromHour =
   };
 
   let len = mins, fits = true, best = search(len, true);
+  if (!best && nowF != null) {
+    const s = Math.ceil(nowF * 12 - 1e-9) / 12, h0 = Math.floor(s), off = Math.round((s - h0) * 60);
+    const k = day.findIndex(d => d.h === h0);
+    const w = k >= 0 && s + mins / 60 <= latestFinish ? evalAt(day, k, mins, off) : null;
+    if (w) return { ...shape(w, mins, true, `${date}T${pad(h0)}:${pad(off)}`), now: true };
+  }
   if (!best) {
     fits = false;
     const room = Math.floor((latestFinish - day[firstStart].h) * 60);

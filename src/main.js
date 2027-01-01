@@ -811,7 +811,7 @@ function calcBestWindow(hourly) {
   const ln = locationNow();
   const daily = appState.weather?.daily;
   const di = Math.max(0, daily?.time?.indexOf(ln.date) ?? 0);
-  const w = bestRideWindow(hourly, { date: ln.date, sunrise: daily?.sunrise?.[di], sunset: daily?.sunset?.[di], mins: rideMins(), fromHour: ln.hour + 1 });
+  const w = bestRideWindow(hourly, { date: ln.date, sunrise: daily?.sunrise?.[di], sunset: daily?.sunset?.[di], mins: rideMins(), fromHour: ln.hour + 1, nowF: ln.hourF });
   if (!w) return null;
   const at = i => {
     const inp = hourInputs(hourly, i);
@@ -1424,7 +1424,7 @@ function computePlan() {
   const p = resolvePlan(saved, { today: ln.date, nowHour: ln.hour });
   if (saved && !p.picked) localStorage.removeItem(PLAN_KEY);   // lapsed
   const mins = rideMins();
-  const opts = date => { const di = D.time.indexOf(date); return { date, sunrise: D.sunrise?.[di], sunset: D.sunset?.[di], mins, fromHour: date === ln.date ? ln.hour + 1 : 0 }; };
+  const opts = date => { const di = D.time.indexOf(date); return { date, sunrise: D.sunrise?.[di], sunset: D.sunset?.[di], mins, ...(date === ln.date ? { fromHour: ln.hour + 1, nowF: ln.hourF } : {}) }; };
   let date = D.time.includes(p.date) ? p.date : D.time[0];
   let best = bestRideWindow(H, opts(date));
   if (!best && !p.picked && D.time[1]) { date = D.time[1]; best = bestRideWindow(H, opts(date)); }   // today's daylight is gone: plan tomorrow
@@ -1583,7 +1583,7 @@ function renderRidePlan(plan, items) {
   const header = `<div class="rp-card">
       <div class="rp-eyebrow">Your ride</div>
       <div class="rp-chips" aria-label="Day">${dayChips}</div>
-      <div class="rp-when">${fmtClock(w.start)} – ${fmtClock(w.finish)}${isBest ? '<span class="rp-pill">Best window</span>' : ''}</div>
+      <div class="rp-when">${fmtClock(w.start)} – ${fmtClock(w.finish)}${w.now ? '<span class="rp-pill">Go now</span>' : isBest ? '<span class="rp-pill">Best window</span>' : ''}</div>
       <div class="rp-meta">${escHtml(planDayLabel(plan.date, true))} · ${hrsMins(w.mins)}${w.fits && spare != null ? ` · off the road ${hrsMins(spare)} before sunset (${fmtClock(plan.sunset)})` : ''}</div>
       ${startChips}
       ${w.fits ? '' : `<div class="rp-warn">🔦 Not enough daylight for ${escHtml(rideDistLabel())}. This is the longest ride that finishes before dark (sunset ${fmtClock(plan.sunset)}): shorten it or bring lights.</div>`}
@@ -3687,9 +3687,9 @@ function renderGlanceable(current, hourly, score) {
   } else if (!bestWindow.fits) {
     windowText = 'Not enough daylight left for ' + rideDistLabel() + ' today'; timeLead = false;
   } else if (bestWindow.score >= 40) {
-    windowText = hotAfternoon(bestWindow) ? 'Ride <span class="gl-time">early morning</span> \u2014 afternoon is too hot' : 'Ride ' + span(bestWindow);
+    windowText = hotAfternoon(bestWindow) ? 'Ride <span class="gl-time">early morning</span> \u2014 afternoon is too hot' : (bestWindow.now ? 'Go now: ride ' : 'Ride ') + span(bestWindow);
   } else if (bestWindow.score >= 20) {
-    windowText = hotAfternoon(bestWindow) ? 'Ride <span class="gl-time">early morning</span> if possible' : 'Best window ' + span(bestWindow);
+    windowText = hotAfternoon(bestWindow) ? 'Ride <span class="gl-time">early morning</span> if possible' : (bestWindow.now ? 'Go now: ride ' : 'Best window ') + span(bestWindow);
   } else {
     windowText = fl >= 85 ? 'Ride <span class="gl-time">early morning</span> or skip today' : 'No good window today';
     if (fl < 85) timeLead = false;
@@ -4822,7 +4822,7 @@ function renderWeekForecast(daily) {
       // hero, day sheet and share text use. Today starts from the next hour;
       // after dark it falls back to the day that was.
       const winOpts = { date: dayStr, sunrise: daily.sunrise?.[i], sunset: daily.sunset?.[i], mins: rideMins() };
-      rideWin = bestRideWindow(hourly, { ...winOpts, fromHour: i === 0 ? locationNow().hour + 1 : 0 })
+      rideWin = bestRideWindow(hourly, { ...winOpts, ...(i === 0 ? { fromHour: locationNow().hour + 1, nowF: locationNow().hourF } : {}) })
         || (i === 0 ? bestRideWindow(hourly, winOpts) : null);
       bestWindowStart = rideWin ? Math.max(0, hourRuns.findIndex(w => w.i === rideWin.startIdx)) : 0;
       score = rideWin ? rideWin.score : 0;
