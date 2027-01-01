@@ -116,7 +116,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   }
 
   // ELECTROLYTES for heat or humidity
-  if ((isHot || humid > 75) && duration !== 'short') {
+  if ((isHot || (humid > 75 && fl >= 45)) && duration !== 'short') {
     gear.push({ icon:'🧂', cat:'Hydration & fuel', name:'Electrolyte capsules in pocket', reason: isHot ? `Carry salt caps — heavy sweating at ${toDisplay(fl, tempUnit)}${unitLabel(tempUnit)} depletes sodium fast` : 'High humidity = high sweat rate even when it feels cool' });
   }
   // NUTRITION
@@ -168,4 +168,34 @@ export function buildIndoorGearList(duration) {
   gear.push({ icon:'📺', cat:'Indoor setup', name:'Zwift / TrainerRoad / entertainment queued up', reason:'Indoor sessions live and die on distraction — queue it before you clip in' });
 
   return gear;
+}
+
+// Once a distance is set, the fueling plan is the one source for how much water
+// and fuel to carry. The rules above only know the duration bucket, so Prep used
+// to say "2 water bottles" under What to wear and "3 bottles" under Hydration,
+// and list gels twice. Bottle lines take the plan's count; the gel/bar lines
+// collapse into one with the plan's numbers. Storage items (bento box, vest,
+// refill points) and electrolytes are left alone.
+export function alignGearWithFuel(gear, plan, { indoor = false } = {}) {
+  if (!plan) return gear;
+  const isFuel = g => g.cat === 'Hydration & fuel' && /\b(gels?|bars?)\b/i.test(g.name) && !/bento|top-tube/i.test(g.name);
+  const fuelItems = gear.filter(isFuel);
+  const realFood = fuelItems.some(g => /real food/i.test(g.name));
+  const hasRefill = gear.some(g => /refill|hydration vest/i.test(g.name));
+  const b = plan.bottles;
+  const out = [];
+  let fuelPlaced = false;
+  for (const g of gear) {
+    if (g.cat === 'Hydration & fuel' && /^[\d–+]+ (water )?bottles?/.test(g.name)) {
+      const name = g.name.replace(/^[\d–+]+ (water )?bottles?/, (m, water) => `${b} ${water || ''}bottle${b === 1 ? '' : 's'}`);
+      const cages = !indoor && b > 2 && !hasRefill ? ' — more than two cages hold, so plan a refill' : '';
+      out.push({ ...g, name, reason: `${plan.waterOz} oz to carry for this ride${cages}` });
+    } else if (isFuel(g)) {
+      if (fuelPlaced || !plan.totalCarbsDuring) continue;
+      fuelPlaced = true;
+      out.push({ ...g, name: `${plan.gelsNeeded} gels or ${plan.barsNeeded} bars${realFood ? ' + real food' : ''}`,
+        reason: `${plan.totalCarbsDuring} g carbs${realFood ? ' — mix formats to avoid flavour fatigue and gut issues' : ' — start at 45 min, before you feel hungry'}` });
+    } else out.push(g);
+  }
+  return out;
 }

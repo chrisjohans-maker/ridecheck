@@ -18,7 +18,9 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
   // an equivalent outdoor effort, so bump the baseline before the usual scaling.
   const indoorSweatMult = isIndoor ? 1.4 : 1.0;
   // Sweat rate ml/hr
-  const sweatRate = Math.round((isHot ? 1050 : isWarm ? 800 : humid > 75 ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
+  // Humid air slows evaporation, so it raises sweat rate in mild weather; in the
+  // cold (feels-like under 45°F) it doesn't, and damp winter air shouldn't add a bottle.
+  const sweatRate = Math.round((isHot ? 1050 : isWarm ? 800 : (humid > 75 && !isCold) ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
   const totalSweatMl = Math.round(sweatRate * hrs);
 
   // Water needs: replace 80% of sweat loss (can\u0027t fully replace during effort)
@@ -106,7 +108,8 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
 
   return {
     durationMins, distanceMi, waterMl, waterOz, bottles,
-    totalCarbsDuring, sodiumMg, isHot, events,
+    totalCarbsDuring, gelsNeeded: totalCarbsDuring > 0 ? Math.ceil(totalCarbsDuring / 22) : 0,
+    barsNeeded: totalCarbsDuring > 0 ? Math.ceil(totalCarbsDuring / 35) : 0, sodiumMg, isHot, events,
   };
 }
 
@@ -129,7 +132,7 @@ export function buildNutritionPlan(current, distanceMi, rideType, weightKg, inte
 
   const caloriesBurned = Math.round(met * weightKg * hrs * elevationCalorieMult(elevationM) * ebikeAdj);
   // Scale sweat by rider weight and intensity to match buildFuelingPlan (was fixed at ~70kg/moderate)
-  const sweatRatePerHour = Math.round((isHot ? 1050 : isWarm ? 750 : humid > 75 ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
+  const sweatRatePerHour = Math.round((isHot ? 1050 : isWarm ? 750 : (humid > 75 && !isCold) ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
   const sweatLossMl = Math.round(sweatRatePerHour * hrs);
   const fluidOz = Math.round(sweatLossMl * 0.0338);
   const carbsG = Math.round((caloriesBurned * 0.55) / 4);
