@@ -13,7 +13,6 @@ import { summarizeNowcast } from './lib/nowcast.js';
 import { windStrategy, latestSafeStart } from './lib/advice.js';
 import { computeInsights, lastRideLike } from './lib/insights.js';
 import { homeFor, distanceInContext, contextLine, milestones } from './lib/context.js';
-import { milesMapSvg } from './lib/milesmap.js';
 import { weatherSvg, uiIcon } from './lib/weather-icons.js';
 import { updateAvailable } from './lib/version.js';
 import { parseBackup, mergeRides } from './lib/backup.js';
@@ -3187,19 +3186,20 @@ async function shareInsightsImage(btn) {
 
 // ─── YOUR MILES, MAPPED ───────────────────────────────────────
 // Tapping the Insights "That's about Chicago → Atlanta" line opens a sheet
-// with the same slice of rides drawn out: an outline map (src/lib/land.js,
-// loaded the first time the sheet opens, so it costs nothing until then and
-// works offline after) with straight lines from home to each city the running
-// total has passed, the date each was reached, and how far to the next.
-// Nothing about the rider's location leaves the phone.
+// with the same slice of rides: a globe (src/lib/globe.js, loaded the first
+// time the sheet opens, so it costs nothing until then and works offline
+// after) with the rider's reach, everywhere within their miles of home in a
+// straight line, lines to each city the running total has passed, and a
+// replay of the season; then the cities, the date each was reached, and how
+// far to the next. Nothing about the rider's location leaves the phone.
 let milesScope = null;   // set by renderLogInsights: { rides, home, trip, scopeLabel, allTime }
-let milesState = null;   // while open: { m, selected, land }
-let landModule = null;
+let milesState = null;   // while open: { m, withYear, globe }
+let globeModule = null;
 const milesSheetOpen = () => !$('milesSheetOverlay')?.classList.contains('hidden');
 const milesDist = mi => appState.unit === 'km'
   ? `${Math.round(mi * 1.60934).toLocaleString()} km` : `${Math.round(mi).toLocaleString()} mi`;
-function milesDate(iso, withYear) {
-  const d = new Date(iso);
+function milesDate(t, withYear) {
+  const d = new Date(t);
   return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}${withYear ? `, ${d.getFullYear()}` : ''}`;
 }
 
@@ -3209,55 +3209,105 @@ function openMilesSheet() {
   const m = milestones(rides, home, { pin: trip.kind === 'world' ? null : trip.to });
   if (!m) return;
   const years = new Set(m.reached.map(r => r.date.slice(0, 4)));
-  milesState = { m, selected: null, withYear: allTime && years.size > 1 };
-  const next = m.next;
-  const prevMi = m.reached.length ? m.reached[m.reached.length - 1].mi : 0;
-  const pct = next ? Math.max(0, Math.min(100, ((m.total - prevMi) / (next.mi - prevMi)) * 100)) : 100;
-  const row = (c, i) => c.world
-    ? `<div class="mm-row mm-row-world"><span class="mm-date">${milesDate(c.date, milesState.withYear)}</span><span class="mm-name">\u{1F30D} ${escHtml(c.name)}</span><span class="mm-mi">${milesDist(c.mi)}</span></div>`
-    : `<button type="button" class="mm-row" data-mm="${escHtml(c.name)}"><span class="mm-date">${milesDate(c.date, milesState.withYear)}</span><span class="mm-name">${escHtml(c.name)}</span><span class="mm-mi">${milesDist(c.mi)}</span></button>`;
+  const st = milesState = { m, withYear: allTime && years.size > 1, globe: null };
+  const row = c => c.world
+    ? `<div class="mm-row mm-row-world" data-mi="${c.mi}"><span class="mm-date">${milesDate(c.date, st.withYear)}</span><span class="mm-name">\u{1F30D} ${escHtml(c.name)}</span><span class="mm-mi">${milesDist(c.mi)}</span></div>`
+    : `<button type="button" class="mm-row" data-mm="${escHtml(c.name)}" data-mi="${c.mi}"><span class="mm-date">${milesDate(c.date, st.withYear)}</span><span class="mm-name">${escHtml(c.name)}</span><span class="mm-mi">${milesDist(c.mi)}</span></button>`;
   $('milesSheetBody').innerHTML = `
     <div class="mm-head"><b>${milesDist(m.total)}</b> · ${escHtml(scopeLabel)}<div class="mm-head-line">${escHtml(contextLine(trip))}</div></div>
     <div class="mm-stick">
-      <div class="mm-map" id="milesMap"><div class="mm-map-msg">Loading map…</div></div>
+      <div class="mm-globe">
+        <canvas id="milesGlobe" role="img" aria-label="${escHtml(`Globe: everywhere within ${milesDist(m.total)} of ${home.name} in a straight line, with the ${m.reached.filter(c => !c.world).length} cities your miles have reached`)}"></canvas>
+        <div class="mm-map-msg" id="milesGlobeMsg">Loading the globe…</div>
+        <div class="mm-hint" id="milesHint" hidden>Drag to spin · double-tap for home</div>
+      </div>
+      <div class="mm-player" id="milesPlayer" hidden>
+        <button type="button" class="mm-play" id="milesPlay" aria-label="Play your season">▶</button>
+        <div class="mm-ctr"><b id="milesDate"></b><span id="milesMi"></span></div>
+        <input type="range" class="mm-scrub" id="milesScrub" min="0" max="1000" value="1000" aria-label="Move through your rides">
+      </div>
       <div class="mm-cap" id="milesCap" aria-live="polite"></div>
     </div>
-    ${next ? `<${next.world ? 'div' : 'button type="button"'} class="mm-next"${next.world ? '' : ` data-mm="${escHtml(next.name)}"`}>
-      <span class="mm-next-top"><span><span class="mm-next-k">Next</span> ${next.world ? '\u{1F30D} ' : ''}${escHtml(next.name)}</span><b>${milesDist(next.toGo)} to go</b></span>
-      <span class="mm-next-bar"><span style="width:${pct.toFixed(1)}%"></span></span>
-    </${next.world ? 'div' : 'button'}>` : ''}
+    <button type="button" class="mm-next" id="milesNext" hidden>
+      <span class="mm-next-top"><span><span class="mm-next-k">Next</span> <span id="milesNextName"></span></span><b id="milesNextGo"></b></span>
+      <span class="mm-next-bar"><span id="milesNextBar"></span></span>
+    </button>
     ${m.reached.length ? `<div class="mm-grp">Reached</div>${m.reached.map(row).reverse().join('')}` : ''}
-    <p class="mm-foot">Measured in a straight line from ${escHtml(home.name)} over the curve of the Earth, so long lines bend on a flat map. The roads you rode are longer.</p>`;
+    <p class="mm-foot">The green circle is everywhere within ${milesDist(m.total)} of ${escHtml(home.name)} in a straight line. The roads you rode are longer.</p>`;
   $('milesSheetOverlay').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   $('milesSheet').scrollTop = 0;
-  selectMilesCity(null);
-  const draw = land => { if (milesSheetOpen() && milesState?.m === m) { milesState.land = land; selectMilesCity(milesState.selected); } };
-  if (landModule) draw(landModule);
-  else import('./lib/land.js').then(mod => { landModule = mod; draw(mod); }).catch(() => {
-    const el = $('milesMap');
-    if (el && milesState?.m === m) el.innerHTML = '<div class="mm-map-msg">The map needs a connection the first time it opens.</div>';
+  // Until the globe is up (or if it can't load): the season's end state.
+  const cities = m.reached.filter(c => !c.world);
+  updateMilesUI({ mi: m.total, t: m.reached.length ? new Date(rides.map(r => r.date).sort().pop()).getTime() : Date.now(), frac: 1,
+    next: m.next, sel: cities[cities.length - 1] || (m.next && !m.next.world ? m.next : null), playing: false, atEnd: true });
+  const start = mod => {
+    if (!milesSheetOpen() || milesState !== st) return;
+    $('milesGlobeMsg')?.remove();
+    $('milesHint').hidden = false;
+    $('milesPlayer').hidden = false;
+    st.globe = mod.createGlobe($('milesGlobe'), {
+      home, stops: m.stops, rides, onChange: updateMilesUI,
+      reduced: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+    });
+  };
+  if (globeModule) start(globeModule);
+  else import('./lib/globe.js').then(mod => { globeModule = mod; start(mod); }).catch(() => {
+    const el = $('milesGlobeMsg');
+    if (el && milesState === st) el.textContent = 'The globe needs a connection the first time it opens.';
   });
 }
 
-// Highlight a city on the map, in the list and in the caption; null = the
-// latest one reached (else the next).
-function selectMilesCity(name) {
-  if (!milesState) return;
-  const { m, land } = milesState;
-  const cities = m.reached.filter(c => !c.world);
-  const next = m.next && !m.next.world ? m.next : null;
-  const c = (name && [...cities, next].find(x => x?.name === name)) || cities[cities.length - 1] || next;
-  milesState.selected = c?.name || null;
-  if (land) $('milesMap').innerHTML = milesMapSvg(m, land, { selected: milesState.selected, pxWidth: $('milesMap').clientWidth || 340 });
-  document.querySelectorAll('#milesSheetBody [data-mm]').forEach(b => b.classList.toggle('on', b.dataset.mm === milesState.selected && b.tagName === 'BUTTON'));
+// Everything on the sheet that follows the globe: the date and running total,
+// the scrubber, play/pause, the highlighted city, how far to the next, and
+// which cities are reached so far in the replay.
+function updateMilesUI({ mi, t, frac, next, sel, playing, atEnd }) {
+  const st = milesState;
+  if (!st) return;
+  const { m, withYear } = st;
+  const dateEl = $('milesDate');
+  if (dateEl) dateEl.textContent = milesDate(t, withYear);
+  if ($('milesMi')) $('milesMi').textContent = milesDist(mi);
+  const scrub = $('milesScrub');
+  if (scrub) {
+    scrub.value = String(Math.round(frac * 1000));
+    scrub.style.setProperty('--p', `${(frac * 100).toFixed(1)}%`);
+    scrub.setAttribute('aria-valuetext', `${milesDate(t, withYear)}, ${milesDist(mi)}`);
+  }
+  const play = $('milesPlay');
+  if (play) {
+    play.textContent = playing ? '❚❚' : atEnd ? '↻' : '▶';
+    play.setAttribute('aria-label', playing ? 'Pause' : atEnd ? 'Replay your season' : 'Play your season');
+  }
+  const nx = $('milesNext');
+  if (nx) {
+    nx.hidden = !next;
+    if (next) {
+      const prev = m.stops.filter(c => c.mi <= mi + 1e-9).pop();
+      const from = prev ? prev.mi : 0;
+      $('milesNextName').textContent = `${next.world ? '\u{1F30D} ' : ''}${next.name}`;
+      $('milesNextGo').textContent = `${milesDist(next.mi - mi)} to go`;
+      $('milesNextBar').style.width = `${Math.max(0, Math.min(100, ((mi - from) / (next.mi - from)) * 100)).toFixed(1)}%`;
+      if (next.world) delete nx.dataset.mm; else nx.dataset.mm = next.name;
+      nx.classList.toggle('mm-next-world', !!next.world);
+    }
+  }
   const cap = $('milesCap');
-  if (cap) cap.innerHTML = !c ? ''
-    : `<b>${escHtml(c.name)}</b> · ${milesDist(c.mi)} from ${escHtml(m.home.name)} · ${c === next ? `${milesDist(next.toGo)} to go` : `reached ${milesDate(c.date, milesState.withYear)}`}`;
+  if (cap) {
+    const when = sel && m.reached.find(c => c.name === sel.name && c.mi <= mi + 1e-9);
+    cap.innerHTML = !sel ? ''
+      : `<b>${escHtml(sel.name)}</b> · ${milesDist(sel.mi)} from ${escHtml(m.home.name)} · ${when ? `reached ${milesDate(when.date, withYear)}` : `${milesDist(sel.mi - mi)} to go`}`;
+  }
+  document.querySelectorAll('#milesSheetBody .mm-row').forEach(r => {
+    r.classList.toggle('ahead', +r.dataset.mi > mi + 1e-9);
+    r.classList.toggle('on', !!sel && r.dataset.mm === sel.name);
+  });
+  nx?.classList.toggle('on', !!sel && !!next && sel.name === next.name);
 }
 
 function closeMilesSheet() {
   if (!milesSheetOpen()) return;
+  milesState?.globe?.destroy();
   const sheet = $('milesSheet');
   sheet.style.animation = 'sheetDown 0.2s ease forwards';
   setTimeout(() => {
@@ -3273,8 +3323,14 @@ function setupMilesSheet() {
   $('milesSheetDone')?.addEventListener('click', closeMilesSheet);
   $('milesSheetBackdrop')?.addEventListener('click', closeMilesSheet);
   $('milesSheetBody')?.addEventListener('click', e => {
+    const st = milesState;
+    if (!st) return;
+    if (e.target.closest('#milesPlay')) { st.globe?.toggle(); return; }
     const t = e.target.closest('[data-mm]');
-    if (t) selectMilesCity(t.dataset.mm);
+    if (t && st.globe) st.globe.select(t.dataset.mm);   // the globe stays in view above the list
+  });
+  $('milesSheetBody')?.addEventListener('input', e => {
+    if (e.target.id === 'milesScrub') milesState?.globe?.scrub(+e.target.value / 1000);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && milesSheetOpen()) closeMilesSheet(); });
 }
