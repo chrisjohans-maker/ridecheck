@@ -60,7 +60,14 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
   const { fl: feel, chilled } = onBikeFeelsLike(air, fl, wind);
   let d = 0;
   const factors = [];
-  const add = (pts, text, level) => { d += pts; if (text) factors.push({ text, level }); };
+  // cats: points LOST per cause (positive numbers), so a verdict can name what
+  // cost the most ("Rideable with thermal prep"). Doesn't change the delta.
+  const cats = {};
+  const add = (pts, text, level, cat) => {
+    d += pts;
+    if (cat && pts < 0) cats[cat] = (cats[cat] || 0) - pts;
+    if (text) factors.push({ text, level });
+  };
 
   if (chilled) factors.push({ text: `Feels ${Math.round(feel)}°F on the bike`, level: 'warn' });
 
@@ -68,12 +75,12 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
   // cycling temp guide. This is how cold it FEELS — ice is judged separately
   // below, from the air temperature. Cold side is a smooth curve (no cliffs);
   // the pills still follow the guide's bands.
-  if (feel < 55)                     add(coldPenalty(feel));
-  else if (feel > 75 && feel <= 80)  add(-3);
-  else if (feel > 80 && feel <= 85)  add(-8,  'Warm — hydrate extra', 'warn');
-  else if (feel > 85 && feel <= 90)  add(-16, 'Hot — ride early or late', 'bad');
-  else if (feel > 90 && feel <= 95)  add(-28, 'Very hot — heat risk', 'bad');
-  else if (feel > 95)                add(-45, 'Extreme heat — consider skipping', 'bad');
+  if (feel < 55)                     add(coldPenalty(feel), null, null, 'cold');
+  else if (feel > 75 && feel <= 80)  add(-3, null, null, 'heat');
+  else if (feel > 80 && feel <= 85)  add(-8,  'Warm — hydrate extra', 'warn', 'heat');
+  else if (feel > 85 && feel <= 90)  add(-16, 'Hot — ride early or late', 'bad', 'heat');
+  else if (feel > 90 && feel <= 95)  add(-28, 'Very hot — heat risk', 'bad', 'heat');
+  else if (feel > 95)                add(-45, 'Extreme heat — consider skipping', 'bad', 'heat');
 
   if (feel < 32)       factors.push({ text: 'Bitter cold — full winter kit', level: 'bad' });
   else if (feel < 38)  factors.push({ text: 'Very cold — winter kit', level: 'bad' });
@@ -92,57 +99,57 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
   // Dew point is what makes air feel sticky, and it's only high when it's warm.
   const dp = dewPointF(air, humid);
   if (dp != null) {
-    if (dp >= 75)      add(-12, `Oppressive — dew point ${Math.round(dp)}°F`, 'bad');
-    else if (dp >= 70) add(-8,  `Muggy — dew point ${Math.round(dp)}°F`, 'warn');
-    else if (dp >= 65) add(-5,  `Sticky — dew point ${Math.round(dp)}°F`, 'warn');
-    else if (dp >= 60) add(-2);
+    if (dp >= 75)      add(-12, `Oppressive — dew point ${Math.round(dp)}°F`, 'bad', 'heat');
+    else if (dp >= 70) add(-8,  `Muggy — dew point ${Math.round(dp)}°F`, 'warn', 'heat');
+    else if (dp >= 65) add(-5,  `Sticky — dew point ${Math.round(dp)}°F`, 'warn', 'heat');
+    else if (dp >= 60) add(-2, null, null, 'heat');
   }
 
   // ── HUMIDITY x HEAT (additional penalty)
-  if (feel > 90 && humid > 50)      add(-15, 'Dangerous heat + humidity combo', 'bad');
-  else if (feel > 85 && humid > 60) add(-10);
-  else if (feel > 80 && humid > 70) add(-8);
+  if (feel > 90 && humid > 50)      add(-15, 'Dangerous heat + humidity combo', 'bad', 'heat');
+  else if (feel > 85 && humid > 60) add(-10, null, null, 'heat');
+  else if (feel > 80 && humid > 70) add(-8, null, null, 'heat');
 
   // ── WIND. Under 10 mph is ideal/excellent per the guide.
   if (wind < 10)      { /* calm */ }
-  else if (wind < 16) add(-5,  `${Math.round(wind)} mph wind — noticeable`, 'warn');
-  else if (wind < 20) add(-14, `${Math.round(wind)} mph wind — hard work`, 'warn');
-  else if (wind < 25) add(-25, `${Math.round(wind)} mph wind — exhausting`, 'bad');
-  else                add(-40, `${Math.round(wind)} mph wind — dangerous`, 'bad');
+  else if (wind < 16) add(-5,  `${Math.round(wind)} mph wind — noticeable`, 'warn', 'wind');
+  else if (wind < 20) add(-14, `${Math.round(wind)} mph wind — hard work`, 'warn', 'wind');
+  else if (wind < 25) add(-25, `${Math.round(wind)} mph wind — exhausting`, 'bad', 'wind');
+  else                add(-40, `${Math.round(wind)} mph wind — dangerous`, 'bad', 'wind');
 
   // ── GUSTS
-  if (gusts > 35)      add(-12, `Gusts to ${Math.round(gusts)} mph`, 'bad');
-  else if (gusts > 25) add(-5,  `Gusts to ${Math.round(gusts)} mph`, 'warn');
+  if (gusts > 35)      add(-12, `Gusts to ${Math.round(gusts)} mph`, 'bad', 'wind');
+  else if (gusts > 25) add(-5,  `Gusts to ${Math.round(gusts)} mph`, 'warn', 'wind');
 
   // ── PRECIPITATION
-  if ([95,96,99].includes(code))         add(-50, 'Thunderstorms — stay inside', 'bad');
-  else if ([56,57,66,67].includes(code)) add(-50, 'Freezing rain / ice — do not ride', 'bad');
-  else if ([65,82].includes(code))       add(-35, 'Heavy rain', 'bad');
-  else if ([63,81].includes(code))       add(-25, 'Rain', 'bad');
-  else if ([55].includes(code))          add(-18, 'Heavy drizzle', 'warn');
-  else if ([51,53,61,80].includes(code)) add(-12, 'Light rain/drizzle', 'warn');
-  else if ([75,86].includes(code))       add(-50, 'Heavy snow', 'bad');
-  else if ([73].includes(code))          add(-40, 'Snow', 'bad');
-  else if ([71,77,85].includes(code))    add(-30, 'Light snow — slick roads', 'bad');
-  else if ([45,48].includes(code))       add(-12, 'Fog — reduced visibility', 'warn');
+  if ([95,96,99].includes(code))         add(-50, 'Thunderstorms — stay inside', 'bad', 'storm');
+  else if ([56,57,66,67].includes(code)) add(-50, 'Freezing rain / ice — do not ride', 'bad', 'freezing');
+  else if ([65,82].includes(code))       add(-35, 'Heavy rain', 'bad', 'rain');
+  else if ([63,81].includes(code))       add(-25, 'Rain', 'bad', 'rain');
+  else if ([55].includes(code))          add(-18, 'Heavy drizzle', 'warn', 'rain');
+  else if ([51,53,61,80].includes(code)) add(-12, 'Light rain/drizzle', 'warn', 'rain');
+  else if ([75,86].includes(code))       add(-50, 'Heavy snow', 'bad', 'snow');
+  else if ([73].includes(code))          add(-40, 'Snow', 'bad', 'snow');
+  else if ([71,77,85].includes(code))    add(-30, 'Light snow — slick roads', 'bad', 'snow');
+  else if ([45,48].includes(code))       add(-12, 'Fog — reduced visibility', 'warn', 'fog');
 
   // ── RAIN PROBABILITY (only when not already precipitating)
   if (!PRECIP_CODES.includes(code)) {
-    if (pop > 70)      add(-22, `${pop}% rain chance`, 'bad');
-    else if (pop > 50) add(-15, `${pop}% rain chance`, 'warn');
-    else if (pop > 30) add(-8,  `${pop}% rain chance`, 'warn');
-    else if (pop > 10) add(-3);
+    if (pop > 70)      add(-22, `${pop}% rain chance`, 'bad', 'rain');
+    else if (pop > 50) add(-15, `${pop}% rain chance`, 'warn', 'rain');
+    else if (pop > 30) add(-8,  `${pop}% rain chance`, 'warn', 'rain');
+    else if (pop > 10) add(-3, null, null, 'rain');
   }
 
   // ── SKY
   if (code === 0)      add(2);
-  else if (code === 3) add(-3, 'Overcast skies', 'warn');
+  else if (code === 3) add(-3, 'Overcast skies', 'warn', 'sky');
 
   // ── UV
-  if (uv >= 8)      add(-8, `Very high UV (${uv}) — sunscreen essential`, 'warn');
-  else if (uv >= 6) add(-3, `High UV (${uv})`, 'warn');
+  if (uv >= 8)      add(-8, `Very high UV (${uv}) — sunscreen essential`, 'warn', 'sun');
+  else if (uv >= 6) add(-3, `High UV (${uv})`, 'warn', 'sun');
 
-  return { delta: d, factors, feelsOnBike: feel, dewPoint: dp };
+  return { delta: d, factors, cats, feelsOnBike: feel, dewPoint: dp };
 }
 
 // Just the number — for callers that don't show the factors.
