@@ -61,3 +61,16 @@ describe('summarizeNowcast', () => {
     expect(summarizeNowcast({ time: [], precipitation: [] }, nowMs).hasData).toBe(false);
   });
 });
+
+describe('summarizeNowcast — snow wording', () => {
+  const now = new Date('2027-01-01T10:00').getTime();
+  const mk = mm => ({ time: mm.map((_, i) => `2027-01-01T${String(10 + Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`), precipitation: mm });
+  it('says snow, not rain, when the caller says it is snowing', () => {
+    expect(summarizeNowcast(mk([0, 0, 0.4, 0.5, 0.5, 0.5, 0.5, 0.5]), now, { kind: 'snow' }).text).toBe('Snow starting in ~30 min');
+    expect(summarizeNowcast(mk([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]), now, { kind: 'snow' }).text).toBe('Snow continuing for the next hour');
+    expect(summarizeNowcast(mk([0, 0, 0, 0, 0, 0, 0, 0]), now, { kind: 'snow' }).text).toBe('No snow in the next hour');
+  });
+  it('defaults to rain wording', () => {
+    expect(summarizeNowcast(mk([0, 0, 0.4, 0.5, 0.5, 0.5, 0.5, 0.5]), now).text).toBe('Rain starting in ~30 min');
+  });
+});

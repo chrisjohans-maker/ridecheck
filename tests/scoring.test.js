@@ -165,3 +165,21 @@ describe('cold-side curve', () => {
     expect(coldPenalty(0)).toBe(-65);
   });
 });
+
+describe('snow', () => {
+  it('is scored by intensity, like rain', () => {
+    expect(weatherPenalty({ code: 85 })).toBe(-30); // snow showers — used to cost 0
+    expect(weatherPenalty({ code: 77 })).toBe(-30);
+    expect(weatherPenalty({ code: 71 })).toBe(-30);
+    expect(weatherPenalty({ code: 73 })).toBe(-40);
+    expect(weatherPenalty({ code: 75 })).toBe(-50);
+    expect(weatherPenalty({ code: 86 })).toBe(-50);
+  });
+  it('rain chance is not added on top of falling snow', () => {
+    expect(weatherPenalty({ code: 85, pop: 90 })).toBe(-30);
+  });
+  it('snow near freezing warns about icy patches', () => {
+    const r = scoreHour({ airTemp: 34, fl: 28, wind: 5, code: 85 });
+    expect(r.factors.map(f => f.text)).toContain('Near freezing and wet — icy patches possible');
+  });
+});

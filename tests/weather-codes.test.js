@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { nwsTextToWMO, nwsWind, nwsDir, WMO_CODES } from '../src/lib/weather-codes.js';
+import { nwsTextToWMO, nwsWind, nwsDir, WMO_CODES, SNOW_CODES, worstCode } from '../src/lib/weather-codes.js';
 
 describe('nwsTextToWMO', () => {
   // Regression: "Freezing Rain" contains "rain" — freezing must be matched FIRST, not as plain rain.
@@ -47,5 +47,57 @@ describe('nwsWind / nwsDir', () => {
     expect(nwsDir('E')).toBe(90);
     expect(nwsDir('SW')).toBe(225);
     expect(nwsDir('???')).toBe(0); // unknown fallback
+  });
+});
+
+describe('snow (NWS text)', () => {
+  // These used to map to Rain / Light rain / Partly cloudy.
+  it.each([
+    ['Snow Showers', 85],
+    ['Snow Showers Likely', 85],
+    ['Chance Snow Showers', 71],
+    ['Slight Chance Snow Showers', 2],
+    ['Flurries', 71],
+    ['Chance Flurries', 71],
+    ['Light Snow', 71],
+    ['Snow', 73],
+    ['Snow Likely', 73],
+    ['Heavy Snow', 75],
+    ['Heavy Snow Showers', 86],
+    ['Blizzard', 75],
+    ['Rain And Snow Showers', 85],
+    ['Chance Rain And Snow', 71],
+    ['Blowing Snow', 71],
+  ])('%s → %i', (text, code) => expect(nwsTextToWMO(text)).toBe(code));
+  it('leaves rain and freezing rain alone', () => {
+    expect(nwsTextToWMO('Rain Showers Likely')).toBe(63);
+    expect(nwsTextToWMO('Chance Rain Showers')).toBe(61);
+    expect(nwsTextToWMO('Freezing Rain')).toBe(66);
+    expect(nwsTextToWMO('Wintry Mix')).toBe(66);
+  });
+});
+
+describe('snow (Open-Meteo codes)', () => {
+  it('every snow code has a label and is not flagged as rain', () => {
+    for (const c of SNOW_CODES) {
+      expect(WMO_CODES[c]?.label).toBeTruthy();
+      expect(WMO_CODES[c].rain).toBe(false);
+    }
+  });
+  it('96 (thunderstorm with hail) has a label', () => {
+    expect(WMO_CODES[96].label).toMatch(/thunder/i);
+  });
+});
+
+describe('worstCode', () => {
+  it('ranks by severity, not by number', () => {
+    expect(worstCode([85, 75])).toBe(75); // heavy snow beats light snow showers
+    expect(worstCode([3, 61, 2])).toBe(61);
+    expect(worstCode([66, 85])).toBe(66); // freezing rain beats snow showers
+    expect(worstCode([95, 66])).toBe(95);
+    expect(worstCode([0, 1, 2])).toBe(2);
+  });
+  it('handles empty input', () => {
+    expect(worstCode([])).toBe(null);
   });
 });

@@ -7,7 +7,9 @@
 // Callers add only what is specific to them: the hero adds daylight + air
 // quality for "right now"; the window finders add the sunset-hour rule below.
 
-const PRECIP_CODES = [51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99,71,73,75];
+import { SNOW_CODES } from './weather-codes.js';
+
+const PRECIP_CODES = [51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99, ...SNOW_CODES];
 
 // Dew point (°F) from air temp (°F) and relative humidity (%), Magnus formula.
 export function dewPointF(airF, rh) {
@@ -119,7 +121,9 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
   else if ([63,81].includes(code))       add(-25, 'Rain', 'bad');
   else if ([55].includes(code))          add(-18, 'Heavy drizzle', 'warn');
   else if ([51,53,61,80].includes(code)) add(-12, 'Light rain/drizzle', 'warn');
-  else if ([71,73,75].includes(code))    add(-45, 'Snow', 'bad');
+  else if ([75,86].includes(code))       add(-50, 'Heavy snow', 'bad');
+  else if ([73].includes(code))          add(-40, 'Snow', 'bad');
+  else if ([71,77,85].includes(code))    add(-30, 'Light snow — slick roads', 'bad');
   else if ([45,48].includes(code))       add(-12, 'Fog — reduced visibility', 'warn');
 
   // ── RAIN PROBABILITY (only when not already precipitating)

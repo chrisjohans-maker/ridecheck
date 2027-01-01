@@ -1,3 +1,4 @@
+import { SNOW_CODES } from './weather-codes.js';
 // Consistent inline-SVG icon set (Feather-style line icons) rendered in currentColor,
 // replacing the mixed weather/condition emoji. Weather icons keyed by WMO code.
 
@@ -39,7 +40,7 @@ export function weatherType(code) {
   if (code === 2) return 'partly';
   if (code === 3) return 'cloud';
   if ([45, 48].includes(code)) return 'fog';
-  if ([71, 73, 75].includes(code)) return 'snow';
+  if (SNOW_CODES.includes(code)) return 'snow';
   if ([56, 57, 66, 67].includes(code)) return 'snow'; // freezing → snow glyph
   if ([95, 96, 99].includes(code)) return 'thunder';
   if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return 'rain';
