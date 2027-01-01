@@ -1776,11 +1776,11 @@ function renderFueling(cond) {
     <div class="fueling-stats">
       <div class="nstat">
         <div class="nstat-val">${plan.waterOz} oz</div>
-        <div class="nstat-label">water to carry</div>
+        <div class="nstat-label">water to drink</div>
       </div>
       <div class="nstat">
-        <div class="nstat-val">${plan.bottles}</div>
-        <div class="nstat-label">bottle${plan.bottles !== 1 ? 's' : ''} needed</div>
+        <div class="nstat-val">${plan.carryBottles}</div>
+        <div class="nstat-label">bottle${plan.carryBottles !== 1 ? 's' : ''}${plan.refillStops ? ` + ${plan.refillStops} refill${plan.refillStops !== 1 ? 's' : ''}` : ' needed'}</div>
       </div>
       <div class="nstat">
         <div class="nstat-val">${plan.totalCarbsDuring > 0 ? plan.totalCarbsDuring+'g' : '—'}</div>

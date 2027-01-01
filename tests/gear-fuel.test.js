@@ -14,7 +14,7 @@ describe('alignGearWithFuel — one source for water and fuel', () => {
     const plan = buildFuelingPlan(c, 30, 'road', 70, 'moderate', 'road');
     const gear = alignGearWithFuel(buildGearList(c, emptyHourly, 'road', 'medium', 'road', 'moderate', 'F'), plan);
     const h = hyd(gear);
-    expect(h).toContain(`${plan.bottles} water bottle${plan.bottles === 1 ? '' : 's'}`);
+    expect(h).toContain(`${plan.carryBottles} water bottle${plan.carryBottles === 1 ? '' : 's'}`);
     expect(h.filter(n => /gels?|bars?/i.test(n))).toEqual([`${plan.gelsNeeded} gels or ${plan.barsNeeded} bars`]);
     expect(gear.find(g => /water bottle/.test(g.name)).reason).toContain(`${plan.waterOz} oz`);
   });
@@ -24,9 +24,9 @@ describe('alignGearWithFuel — one source for water and fuel', () => {
     const plan = buildFuelingPlan(c, 70, 'road', 70, 'moderate', 'road');
     const h = hyd(alignGearWithFuel(buildGearList(c, emptyHourly, 'road', 'long', 'road', 'moderate', 'F'), plan));
     expect(h).toContain('Bento box or top-tube bag');
-    expect(h).toContain('Plan water refill points');
+    expect(h).not.toContain('Plan water refill points'); // folded into the bottle line
     expect(h.filter(n => /gels?|bars?/i.test(n) && !/bento/i.test(n))).toEqual([`${plan.gelsNeeded} gels or ${plan.barsNeeded} bars + real food`]);
-    expect(h.find(n => /water bottles/.test(n))).toMatch(/^\d+ water bottles \+ electrolyte tabs$/);
+    expect(h.find(n => /water bottles/.test(n))).toBe('2 water bottles + electrolyte tabs');
   });
 
   it('notes a refill when the plan needs more than two cages hold', () => {
@@ -34,7 +34,8 @@ describe('alignGearWithFuel — one source for water and fuel', () => {
     const plan = buildFuelingPlan(c, 35, 'road', 80, 'hard', 'road');
     expect(plan.bottles).toBeGreaterThan(2);
     const bottle = alignGearWithFuel(buildGearList(c, emptyHourly, 'road', 'medium', 'road', 'hard', 'F'), plan).find(g => /water bottle/.test(g.name));
-    expect(bottle.reason).toMatch(/more than two cages hold/);
+    expect(bottle.name).toBe('2 water bottles + electrolyte tabs');
+    expect(bottle.reason).toBe(`${plan.waterOz} oz to drink on this ride — two bottles won't hold it, so plan ${plan.refillStops} refill stop${plan.refillStops === 1 ? '' : 's'}`);
   });
 
   it('rewrites indoor bottle counts without the cage note', () => {
@@ -49,6 +50,36 @@ describe('alignGearWithFuel — one source for water and fuel', () => {
   it('leaves the list alone with no distance set', () => {
     const gear = buildGearList(wx(50, 50), emptyHourly, 'road', 'short', 'road', 'moderate', 'F');
     expect(alignGearWithFuel(gear, null)).toBe(gear);
+  });
+});
+
+describe('bottles — 21 oz cages, two on the bike', () => {
+  const p = (fl, mi, int = 'moderate', type = 'road') => buildFuelingPlan(wx(fl, 50), mi, type, 70, int, type);
+  it('counts 21 oz fills, so a 20 oz ride is one bottle', () => {
+    const plan = p(75, 15);
+    expect(plan.waterOz).toBe(20);
+    expect(plan.bottles).toBe(1);
+  });
+  it('carries two and turns the rest into refill stops', () => {
+    const plan = p(88, 70, 'hard');          // ~162 oz: 8 fills
+    expect(plan.bottles).toBe(8);
+    expect(plan.carryBottles).toBe(2);
+    expect(plan.refillStops).toBe(3);        // 2 on board + 3 stops × 2
+  });
+  it('one refill covers a third or fourth bottle', () => {
+    expect(p(75, 30, 'hard').refillStops).toBe(1);   // 3 fills
+    expect(p(75, 40, 'moderate').refillStops).toBe(1); // 3 fills
+  });
+  it('indoors keeps every bottle within reach', () => {
+    const plan = p(70, 40, 'hard', 'stationary');
+    expect(plan.carryBottles).toBe(plan.bottles);
+    expect(plan.refillStops).toBe(0);
+  });
+  it('keeps a long-ride refill line when two bottles cover it', () => {
+    const c = wx(40, 50);
+    const plan = buildFuelingPlan(c, 40, 'road', 70, 'moderate', 'road'); // ~34 oz
+    expect(plan.refillStops).toBe(0);
+    expect(hyd(alignGearWithFuel(buildGearList(c, emptyHourly, 'road', 'long', 'road', 'moderate', 'F'), plan))).toContain('Plan water refill points');
   });
 });
 
