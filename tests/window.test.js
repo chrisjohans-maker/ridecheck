@@ -76,3 +76,29 @@ describe('addMinutes', () => {
     expect(addMinutes('2027-01-01T08:00', 188)).toBe('2027-01-01T11:08');
   });
 });
+
+describe('bestRideWindow — go now', () => {
+  it('starts now when no on-the-hour start fits but leaving now does', () => {
+    // 2:10 PM, sunset 4:30: a 113-min ride from 3 PM ends 4:53; from 2:10 it ends 4:03.
+    const H = day('2027-01-01');
+    const w = bestRideWindow(H, { date: '2027-01-01', sunrise: '2027-01-01T07:18', sunset: '2027-01-01T16:30', mins: 113, fromHour: 15, nowF: 14 + 10 / 60 });
+    expect(w).toMatchObject({ fits: true, now: true, start: '2027-01-01T14:10', finish: '2027-01-01T16:03', startHour: 14 });
+    expect(w.hours.map(x => x.m)).toEqual([50, 60, 3]);
+  });
+  it('rounds the start up to the next 5 minutes', () => {
+    const H = day('2027-01-01');
+    const w = bestRideWindow(H, { date: '2027-01-01', sunrise: '2027-01-01T07:18', sunset: '2027-01-01T16:30', mins: 60, fromHour: 16, nowF: 14 + 11 / 60 });
+    expect(w.start).toBe('2027-01-01T14:15');
+  });
+  it('still says it does not fit when leaving now is too late', () => {
+    const H = day('2027-01-01');
+    const w = bestRideWindow(H, { date: '2027-01-01', sunrise: '2027-01-01T07:18', sunset: '2027-01-01T16:30', mins: 113, fromHour: 15, nowF: 14.5 });
+    expect(w.fits).toBe(false);
+    expect(w.now).toBeUndefined();
+  });
+  it('prefers an on-the-hour start whenever one fits', () => {
+    const w = bestRideWindow(day(D), { ...sun, mins: 60, fromHour: 11, nowF: 10.6 });
+    expect(w.now).toBeUndefined();
+    expect(w.startHour).toBeGreaterThanOrEqual(11);
+  });
+});
