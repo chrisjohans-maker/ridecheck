@@ -373,10 +373,10 @@ setInterval(updateTimestamp, 60000);
 function checkAndRefresh() {
     if (typeof updateTimestamp === 'function') updateTimestamp();
     const last = getLastUsed();
-    if (!last || !appState.geo) return;
-    const age = last.fetchedAt ? Date.now() - last.fetchedAt : Infinity;
+    if (!appState.geo) return;
+    const age = last?.fetchedAt ? Date.now() - last.fetchedAt : Infinity;
     if (age > STALE_MS) {
-      runCheck(last.postal);
+      runCheckFromGeo(appState.geo); // the place on screen
     }
   }
   document.addEventListener('visibilitychange', () => {
@@ -760,8 +760,7 @@ async function runCheckFromGeo(geo) {
     if (!$('screenApp')?.classList.contains('active')) {
       switchToApp(geo);
     } else {
-      renderAll();
-      updateTimestamp();
+      showPlace(geo);
     }
     renderAll();
   } catch (err) {
@@ -777,6 +776,10 @@ function checkFailed(msg) {
   hideLoading();
   $('searchReturning')?.classList.add('hidden');
   $('searchHint').textContent = msg;
+  // Already looking at a forecast (picked another city, or a refresh): the
+  // search screen's hint is out of sight, so say it here. The forecast on
+  // screen stays, with its name.
+  if ($('screenApp')?.classList.contains('active')) showToast(msg.replace(', then tap Check conditions to try again', ' and try again'));
 }
 
 // Run check from free-text query (fallback if no autocomplete pick)
@@ -1032,7 +1035,11 @@ function renderAll() {
   }
 }
 
-function switchToApp(geo) {
+// The place a check just loaded: its name in the top bar, the place the app
+// reopens to (and refreshes when you come back to it), and the top of the
+// city list. Runs after every successful check — from the search screen, the
+// city list or a refresh — so the name and the forecast can't disagree.
+function showPlace(geo) {
   $('searchReturning')?.classList.add('hidden');
   $('topbarLocation').innerHTML = `${escHtml(geo.city || geo.label.split(',')[0])} <span style="font-size:0.65rem;opacity:0.6">▾</span>`;
 
@@ -1044,6 +1051,10 @@ function switchToApp(geo) {
   addToLocationHistory(geo, query);  // auto-add to history
   updateSaveButton();
   updateTimestamp();
+}
+
+function switchToApp(geo) {
+  showPlace(geo);
   $('screenSearch').classList.remove('active');
   $('screenApp').classList.add('active');
   // Reset to home tab
@@ -2319,9 +2330,7 @@ function updateTimestamp() {
       el.textContent = 'Refreshing…';
       try {
         // Use the full check path so US locations get the NWS merge (not raw Open-Meteo)
-        await runCheckFromGeo(appState.geo);
-        const last = getLastUsed();
-        if (last) { last.fetchedAt = Date.now(); localStorage.setItem('ridecheck_last', JSON.stringify(last)); }
+        await runCheckFromGeo(appState.geo); // showPlace() saves the fetch time
         updateTimestamp();
       } catch(e) {
         el.textContent = 'Refresh failed';
