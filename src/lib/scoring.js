@@ -83,10 +83,13 @@ export function scoreHour({ airTemp, fl = 65, humid = 50, wind = 0, gusts = 0, c
   else if (feel > 90 && feel <= 95)  add(-28, 'Very hot — heat risk', 'bad', 'heat');
   else if (feel > 95)                add(-45, 'Extreme heat — consider skipping', 'bad', 'heat');
 
-  if (feel < 32)       factors.push({ text: 'Bitter cold — full winter kit', level: 'bad' });
-  else if (feel < 38)  factors.push({ text: 'Very cold — winter kit', level: 'bad' });
-  else if (feel < 45)  factors.push({ text: 'Cold — full layers needed', level: 'warn' });
-  else if (feel < 50)  factors.push({ text: 'Cool — arm/leg warmers', level: 'warn' });
+  // How cold it is on the bike, not what to wear: the kit comes from the pack
+  // list (gear.js kitTier), which reads feels-like and effort. These used to name
+  // a kit too ("full winter kit"), and it didn't match the one Prep packed.
+  if (feel < 32)       factors.push({ text: 'Bitter cold', level: 'bad' });
+  else if (feel < 38)  factors.push({ text: 'Very cold', level: 'bad' });
+  else if (feel < 45)  factors.push({ text: 'Cold', level: 'warn' });
+  else if (feel < 50)  factors.push({ text: 'Cool', level: 'warn' });
 
   // ── ICE (air temperature, not wind chill — 40°F air can't freeze a road no
   // matter how cold it feels). Text only: at or below 32°F air the on-bike

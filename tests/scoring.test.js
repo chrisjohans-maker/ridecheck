@@ -95,7 +95,7 @@ describe('ice warnings follow air temperature, not wind chill', () => {
   const texts = r => r.factors.map(f => f.text);
   it('40°F air that feels 30°F on the bike: cold pill, no ice pill', () => {
     const t = texts(scoreHour({ airTemp: 40, fl: 34.5, wind: 6 }));
-    expect(t).toContain('Bitter cold — full winter kit');
+    expect(t).toContain('Bitter cold');
     expect(t.some(x => /ice|icy/i.test(x))).toBe(false);
   });
   it('air at or below freezing warns about ice', () => {

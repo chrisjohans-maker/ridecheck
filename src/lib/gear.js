@@ -11,6 +11,25 @@ export function airFeels(air, feels, tempUnit) {
   return `${deg(air)}, feels ${deg(feels)}`;
 }
 
+// Effort warms you: dress a hard effort as if it were ~8°F warmer, an easy one ~6°F cooler.
+export function effortOffset(intensity) {
+  return intensity === 'hard' ? 8 : intensity === 'easy' ? -6 : 0;
+}
+
+// The one kit ladder. Everything that names a kit uses it: the pack list's main
+// item, Today's "Ride 2:00 PM – 3:34 PM in …", the day sheet and the share text.
+// They used to keep their own copies, so Today could say "full winter kit" over
+// a pack list of tights and a thermal jersey. `feelEff` is feels-like °F shifted
+// for effort (effortOffset); snow dresses as freezing. `words` reads after "in";
+// `label` stands alone.
+export function kitTier(feelEff, { snow = false } = {}) {
+  if (snow || feelEff < 32) return { key: 'freezing', words: 'a winter jacket and thermal tights', label: 'Winter jacket + thermal tights' };
+  if (feelEff < 45) return { key: 'cold', words: 'tights and a thermal jersey', label: 'Tights + thermal jersey' };
+  if (feelEff < 58) return { key: 'cool', words: 'knee warmers and long sleeves', label: 'Knee warmers + long sleeves' };
+  if (feelEff < 75) return { key: 'mild', words: 'shorts and a jersey', label: 'Shorts + jersey' };
+  return { key: 'warm', words: 'light kit and sunscreen', label: 'Light kit + sunscreen' };
+}
+
 // Rain and storms, freezing drizzle and freezing rain included (snow is separate).
 const RAIN_CODES = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99];
 
@@ -40,9 +59,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   // Intensity shifts the effective temperature felt by the body
   // Hard effort generates more heat — dress as if it's warmer
   // Easy effort generates less heat — dress as if it's cooler
-  const intensityOffset = intensity === 'hard' ? 8
-                        : intensity === 'easy' ? -6
-                        : 0;
+  const intensityOffset = effortOffset(intensity);
   const flEff = fl + intensityOffset; // effective feels-like for clothing decisions
 
   // The ride's hours: from the first hour at or after now (Prep hands over the
@@ -75,31 +92,54 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
                   : intensity === 'easy' ? ' for an easy pace'
                   : '';
   const temps = airFeels(current.temperature_2m, fl, tempUnit);
-  if (isSnowing || flEff < 32)    gear.push({ icon:'🧥', cat:'Clothing', name:'Thermal bib tights + long sleeve base layer', reason:`${flEff < 32 ? 'Freezing' : 'Snow'}${forEffort}: ${temps} — full thermal coverage essential` });
-  else if (flEff < 45)            gear.push({ icon:'🧥', cat:'Clothing', name:'Bib tights + thermal jersey', reason:`Cold${forEffort}: ${temps} — keep legs and core warm` });
-  else if (flEff < 58)            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + thermal jersey', reason:`Cool${forEffort}: ${temps} — light warmth on the bike` });
-  else if (flEff < 75)            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + short sleeve jersey', reason:`Perfect temp${forEffort}: ${temps}` });
+  const deg = f => `${toDisplay(f, tempUnit)}${unitLabel(tempUnit)}`;
+  const tier = kitTier(flEff, { snow: isSnowing });
+  const wetNow = isRaining || isSnowing;
+  // Below freezing the top is a winter jacket over a base layer. (It used to be
+  // the base layer and the same wind vest as at 41°F: less on top in the cold.)
+  // Wet at the start, the jacket is the waterproof one.
+  const jacketInKit = tier.key === 'freezing' && wetNow;
+  if (tier.key === 'freezing') gear.push({ icon:'🧥', cat:'Clothing',
+    name: jacketInKit ? 'Thermal bib tights + base layer + waterproof winter jacket' : 'Thermal bib tights + base layer + winter jacket',
+    reason: `${flEff < 20 ? 'Deep cold' : flEff < 32 ? 'Freezing' : 'Snow'}${forEffort}: ${temps} — ${jacketInKit ? 'a waterproof jacket keeps the wet out of your warm layers' : 'a windproof jacket over a warm base layer'}` });
+  else if (tier.key === 'cold') gear.push({ icon:'🧥', cat:'Clothing', name:'Bib tights + thermal jersey', reason:`Cold${forEffort}: ${temps} — keep legs and core warm` });
+  else if (tier.key === 'cool') gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + knee warmers + long-sleeve jersey', reason:`Cool${forEffort}: ${temps} — cover knees and arms, and peel off as you warm up` });
+  else if (tier.key === 'mild') gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + short sleeve jersey', reason:`Perfect temp${forEffort}: ${temps}` });
   else                            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + lightweight jersey', reason:`Warm${forEffort}: ${temps} — go light and breathe` });
 
-  // MID / WIND LAYER — also intensity-adjusted
-  if (flEff < 45 || (wind > 18 && flEff < 65))
-    gear.push({ icon:'🦺', cat:'Clothing', name:'Wind vest / gilet', reason: flEff < 45 ? 'Insulates core without overheating arms' : `${toWindDisplay(wind, tempUnit)} wind — protect your chest` });
+  // MID / WIND LAYER — over a thermal jersey, not under a winter or rain jacket
+  if (!wetNow && tier.key === 'cold')
+    gear.push({ icon:'🦺', cat:'Clothing', name:'Wind vest / gilet', reason:'Insulates core without overheating arms' });
+  else if (!wetNow && tier.key !== 'freezing' && wind > 18 && flEff < 65)
+    gear.push({ icon:'🦺', cat:'Clothing', name:'Wind vest / gilet', reason:`${toWindDisplay(wind, tempUnit)} wind — protect your chest` });
 
   // GLOVES — based directly on feels-like temp, no intensity fudge (hands don't
   // warm up from effort the way core/legs do — a hard-effort offset would mask
   // genuinely cool conditions and silently skip the glove recommendation)
-  if (fl < 32 || isSnowing)         gear.push({ icon:'🧤', cat:'Clothing', name:'Insulated full-finger gloves', reason:'Below freezing — bare hands lose grip and dexterity fast' });
-  else if (fl < 52 || gusts > 22)   gear.push({ icon:'🧤', cat:'Clothing', name:'Light cycling gloves', reason: fl < 52 ? `Hands don't warm up with effort — fingers numb below ${toDisplay(52, tempUnit)}${unitLabel(tempUnit)} feels-like` : `Gusts to ${toWindDisplay(gusts, tempUnit)} adds wind chill to hands` });
+  if (fl < 25)                      gear.push({ icon:'🧤', cat:'Clothing', name:'Lobster mitts or heavy winter gloves', reason:`Deep cold — mitts keep your fingers together and warm` });
+  else if (fl < 40 || isSnowing)    gear.push({ icon:'🧤', cat:'Clothing', name:'Insulated full-finger gloves', reason: fl < 32 ? 'Below freezing — bare hands lose grip and dexterity fast'
+    : isSnowing && fl >= 40 ? 'Snow — wet hands get cold fast' : `Light gloves aren't enough below ${deg(40)} feels-like — cold hands brake badly` });
+  else if (fl < 52 || gusts > 22)   gear.push({ icon:'🧤', cat:'Clothing', name:'Light cycling gloves', reason: fl < 52 ? `Hands don't warm up with effort — fingers numb below ${deg(52)} feels-like` : `Gusts to ${toWindDisplay(gusts, tempUnit)} adds wind chill to hands` });
 
-  // NECK / EARS
-  if (flEff < 45)               gear.push({ icon:'🧣', cat:'Clothing', name:'Neck gaiter + ear covers', reason:'Seals the cold gap between collar and helmet' });
+  // HEAD / NECK — effort warms the core, so these follow the effort-shifted temp
+  if (flEff < 20)               gear.push({ icon:'🧣', cat:'Clothing', name:'Balaclava under the helmet', reason:'Deep cold — covers ears, neck and face' });
+  else if (flEff < 32)          gear.push({ icon:'🧣', cat:'Clothing', name:'Thermal cap + neck gaiter', reason:'A thin cap fits under the helmet for your head and ears; the gaiter seals your collar' });
+  else if (flEff < 45)          gear.push({ icon:'🧣', cat:'Clothing', name:'Neck gaiter + ear covers', reason:'Seals the cold gap between collar and helmet' });
+
+  // FEET — like hands, they don't warm up with effort, so raw feels-like. Cold
+  // feet used to get nothing: shoe covers only came up for rain.
+  const wetFeet = wetNow || (rainLikely && duration !== 'short');
+  if (fl < 32 || isSnowing)     gear.push({ icon:'🥾', cat:'Clothing', name:'Insulated overshoes + wool socks', reason:`Toes go numb first — ${fl < 32 ? 'below freezing' : 'in snow'} they need insulation${wetFeet ? ' and a waterproof cover' : ''}` });
+  else if (fl < 45)             gear.push({ icon:'🧦', cat:'Clothing', name: wetFeet ? 'Waterproof overshoes + wool socks' : 'Toe covers + wool socks', reason:`Feet don't warm up with effort${wetFeet ? ', and wet feet get cold fast' : ` — cold toes start below ${deg(45)} feels-like`}` });
 
   // RAIN GEAR — for wet weather anywhere in the ride's hours, not just at the start
-  if (isRaining)               gear.push({ icon:'🌧️', cat:'Rain gear', name:'Waterproof cycling jacket', reason:`${WMO_SHORT[wmo] || 'Rain'} ${when} — stay dry or you'll get cold fast` });
-  else if (isSnowing)          gear.push({ icon:'🌨️', cat:'Rain gear', name:'Waterproof cycling jacket', reason:`Snow ${when} — a waterproof shell keeps melting snow out of your layers` });
+  // (a freezing start's winter jacket is already the waterproof one)
+  if (jacketInKit)             { /* in the kit above */ }
+  else if (isRaining)          gear.push({ icon:'🌧️', cat:'Rain gear', name:'Waterproof cycling jacket', reason:`${WMO_SHORT[wmo] || 'Rain'} ${when} — stay dry or you'll get cold fast` });
   else if (rainLikely)         gear.push({ icon:'🌂', cat:'Rain gear', name: wetWord === 'snow' ? 'Packable waterproof shell' : 'Packable rain cape',
     reason: maxPop > 50 ? `${Math.round(maxPop)}% chance of ${wetWord} ${ahead}` : `${wetWord === 'snow' ? 'Snow' : 'Rain'} forecast ${ahead}` });
-  if (isRaining || isSnowing || (rainLikely && duration !== 'short')) {
+  // Wet feet in mild weather (cold feet are covered above, waterproof when wet)
+  if (wetFeet && fl >= 45) {
     const shoeType = bikeType === 'mtb' ? 'Waterproof MTB shoe covers' : 'Shoe covers / overshoes';
     gear.push({ icon:'👟', cat:'Rain gear', name:shoeType, reason:'Wet feet destroy comfort within 20 minutes' });
   }
