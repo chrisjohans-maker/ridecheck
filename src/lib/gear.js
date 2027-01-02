@@ -201,9 +201,11 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
     }
   }
 
-  // ELECTROLYTES for heat or humidity
-  if ((isHot || (humid > 75 && fl >= 45)) && duration !== 'short') {
-    gear.push({ icon:'🧂', cat:'Hydration & fuel', name:'Electrolyte capsules in pocket', reason: isHot ? `Carry salt caps — heavy sweating at ${temps} depletes sodium fast` : 'High humidity = high sweat rate even when it feels cool' });
+  // SALT CAPS on top of the bottles' electrolytes, for heavy sweating in the heat.
+  // (Muggy but not hot: the bottle line's electrolyte tabs cover it. This used to
+  // fire on relative humidity, so a cool wet 53°F ride packed salt caps.)
+  if (isHot && duration !== 'short') {
+    gear.push({ icon:'🧂', cat:'Hydration & fuel', name:'Electrolyte capsules in pocket', reason:`Carry salt caps — heavy sweating at ${temps} depletes sodium fast` });
   }
   // NUTRITION
   if (duration === 'medium')   gear.push({ icon:'⚡', cat:'Hydration & fuel', name:'1–2 energy gels or bars', reason:'Fuel at 45–60 min to avoid the bonk' });
@@ -276,7 +278,10 @@ export function alignGearWithFuel(gear, plan, { indoor = false } = {}) {
   let fuelPlaced = false;
   for (const g of gear) {
     if (g.cat === 'Hydration & fuel' && /^[\d–+]+ (water )?bottles?/.test(g.name)) {
-      const name = g.name.replace(/^[\d–+]+ (water )?bottles?/, (m, water) => `${b} ${water || ''}bottle${b === 1 ? '' : 's'}`);
+      let name = g.name.replace(/^[\d–+]+ (water )?bottles?/, (m, water) => `${b} ${water || ''}bottle${b === 1 ? '' : 's'}`);
+      // Outdoors, electrolytes go in the bottles exactly when the fueling plan's
+      // timeline calls for them (fueling.js needsElectrolytes).
+      if (!indoor && plan.electrolytes != null) name = name.replace(/ \+ electrolyte tabs$/, '') + (plan.electrolytes ? ' + electrolyte tabs' : '');
       const refill = stops ? ` — two bottles won't hold it, so plan ${stops} refill stop${stops === 1 ? '' : 's'}${hasVest ? ' (fewer with a vest)' : ''}` : '';
       out.push({ ...g, name, reason: `${plan.waterOz} oz to drink on this ride${refill}` });
     } else if (stops && /^Plan water refill points$/.test(g.name)) {

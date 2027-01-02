@@ -1,5 +1,23 @@
 // Fueling + recovery-nutrition plans (pure).
 import { estimateDuration, elevationCalorieMult, elevationHydrationMult } from './duration.js';
+import { dewPointF } from './scoring.js';
+
+// Sticky air (dew point 60°F or more) slows sweat evaporating, so you sweat more.
+// Relative humidity alone misleads: 95% at 50°F, in rain or fog, is a dry 49°F
+// dew point, and used to add sweat, a bottle and salt caps on a cool wet ride.
+export function isMuggy(current) {
+  const air = current?.temperature_2m ?? current?.apparent_temperature;
+  const rh = current?.relative_humidity_2m;
+  return air != null && rh != null && dewPointF(air, rh) >= 60;
+}
+
+// When electrolytes are worth carrying: a ride of 2 hours or more, a hot one, or
+// a muggy one (indoors counts as hot). Rides under 45 minutes never need them.
+// The fueling timeline and the pack list's bottle line both use this, so one
+// can't say "electrolyte tab" while the other packs plain water.
+export function needsElectrolytes(durationMins, { isHot = false, muggy = false } = {}) {
+  return durationMins >= 45 && (isHot || muggy || durationMins >= 120);
+}
 
 export const BOTTLE_ML = 620; // 21 oz
 
@@ -22,7 +40,8 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
   // Sweat rate ml/hr
   // Humid air slows evaporation, so it raises sweat rate in mild weather; in the
   // cold (feels-like under 45°F) it doesn't, and damp winter air shouldn't add a bottle.
-  const sweatRate = Math.round((isHot ? 1050 : isWarm ? 800 : (humid > 75 && !isCold) ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
+  const muggy = !isIndoor && isMuggy(current);
+  const sweatRate = Math.round((isHot ? 1050 : isWarm ? 800 : muggy ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
   const totalSweatMl = Math.round(sweatRate * hrs);
 
   // Water needs: replace 80% of sweat loss (can\u0027t fully replace during effort)
@@ -69,13 +88,13 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
         : 'Consistent sipping prevents dehydration without GI upset',
     });
 
-    // Electrolytes
-    if (durationMins >= 75 || isHot) {
+    // Electrolytes: the same rule as the pack list's bottle line
+    if (needsElectrolytes(durationMins, { isHot, muggy })) {
       events.push({
         when: durationMins >= 90 ? 'Every 45–60 min' : 'After 45 min',
         dot: 'warn',
         what: 'Electrolyte tab or sports drink (one bottle worth)',
-        why: `Estimated sodium loss: ~${sodiumMg}mg — plain water alone causes hyponatremia on long rides`,
+        why: `Replaces the ~${sodiumMg}mg of sodium you'll sweat out — water alone doesn't`,
       });
     }
   }
@@ -105,7 +124,7 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
   // Caffeine
   if (durationMins >= 90) {
     events.push({
-      when: `~${Math.round(durationMins * 0.6)} min in (final third)`,
+      when: `~${Math.round(durationMins * 2 / 3)} min in (final third)`,
       dot: 'warn',
       what: 'Caffeine gel or espresso shot (50–100mg)',
       why: 'Caffeine boosts performance by 3–5% and delays perceived fatigue — timing it late avoids early burnout',
@@ -114,6 +133,7 @@ export function buildFuelingPlan(current, distanceMi, rideType, weightKg, intens
 
   return {
     durationMins, distanceMi, waterMl, waterOz, bottles, carryBottles, refillStops,
+    electrolytes: needsElectrolytes(durationMins, { isHot, muggy }),
     totalCarbsDuring, gelsNeeded: totalCarbsDuring > 0 ? Math.ceil(totalCarbsDuring / 22) : 0,
     barsNeeded: totalCarbsDuring > 0 ? Math.ceil(totalCarbsDuring / 35) : 0, sodiumMg, isHot, events,
   };
@@ -138,7 +158,7 @@ export function buildNutritionPlan(current, distanceMi, rideType, weightKg, inte
 
   const caloriesBurned = Math.round(met * weightKg * hrs * elevationCalorieMult(elevationM) * ebikeAdj);
   // Scale sweat by rider weight and intensity to match buildFuelingPlan (was fixed at ~70kg/moderate)
-  const sweatRatePerHour = Math.round((isHot ? 1050 : isWarm ? 750 : (humid > 75 && !isCold) ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
+  const sweatRatePerHour = Math.round((isHot ? 1050 : isWarm ? 750 : (!isIndoor && isMuggy(current)) ? 700 : 500) * (weightKg / 70) * intensityMult * elevationHydrationMult(elevationM) * indoorSweatMult);
   const sweatLossMl = Math.round(sweatRatePerHour * hrs);
   const fluidOz = Math.round(sweatLossMl * 0.0338);
   const carbsG = Math.round((caloriesBurned * 0.55) / 4);
