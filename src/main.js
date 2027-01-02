@@ -1429,7 +1429,15 @@ function renderGear() {
   const fuelPlan = appState.distanceMi
     ? buildFuelingPlan(current, appState.distanceMi, appState.rideType, appState.weightKg, appState.intensity, appState.bikeType, appState.elevationM)
     : null;
-  const items   = alignGearWithFuel(buildGearList(current, hourly, appState.rideType, duration, appState.bikeType, appState.intensity, appState.tempUnit),
+  // The hours the list is for: the ride's, from its start to its finish row (the
+  // rows Prep's "During your ride" table shows), else the ride's length from now.
+  const ride = onPlan ? {
+    hours: plan.rows.length,
+    later: plan.w.start.slice(0, 13) > locationWall().slice(0, 13),
+    layer: layering(plan.rows),
+    daylight: { fits: plan.w.fits, spareMin: plan.sunset ? Math.round((clockH(plan.sunset) - clockH(plan.w.finish)) * 60) : null },
+  } : { hours: Math.max(1, Math.ceil((durationMins || 60) / 60)) };
+  const items   = alignGearWithFuel(buildGearList(current, hourly, appState.rideType, duration, appState.bikeType, appState.intensity, appState.tempUnit, ride),
     fuelPlan, { indoor: appState.rideType === 'stationary' || appState.bikeType === 'stationary' });
   const gearResult = $('gearResult');
   gearResult.classList.remove('hidden');

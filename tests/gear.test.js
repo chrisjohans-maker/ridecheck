@@ -158,3 +158,66 @@ describe('kit reasons — temperature wording', () => {
     expect(gear.find(g => g.name === 'Light cycling gloves').reason).toBe("Hands don't warm up with effort — fingers numb below 52°F feels-like");
   });
 });
+
+// Prep hands buildGearList the ride's own hours (`ride.hours` from the start),
+// so the pack list reads the same hours as its "During your ride" table.
+describe('buildGearList — the ride\'s own hours', () => {
+  // Hours from the next hour on, so the look-ahead starts at index 0.
+  const hours = (n, f) => {
+    const t0 = Date.now() + 3600e3, h = { time: [], precipitation_probability: [], apparent_temperature: [], weather_code: [], uv_index: [] };
+    for (let k = 0; k < n; k++) {
+      const x = { pop: 0, fl: 60, code: 3, uv: 2, ...f(k) };
+      h.time.push(new Date(t0 + k * 3600e3).toISOString().slice(0, 16));
+      h.precipitation_probability.push(x.pop); h.apparent_temperature.push(x.fl); h.weather_code.push(x.code); h.uv_index.push(x.uv);
+    }
+    return h;
+  };
+  const mild = { temperature_2m: 60, apparent_temperature: 60, wind_speed_10m: 5, uv_index: 2, weather_code: 3 };
+  const rainFrom = k0 => hours(8, k => k >= k0 ? { pop: 85, code: 63 } : {});
+  const rainItem = g => g.find(x => x.cat === 'Rain gear');
+
+  it('skips rain gear for rain that comes after a short ride is over', () => {
+    expect(rainItem(buildGearList(mild, rainFrom(3), 'road', 'short', 'road', 'moderate', 'F', { hours: 1 }))).toBeUndefined();
+  });
+  it('packs for rain late in a long ride, past the old 4-hour look-ahead', () => {
+    const gear = buildGearList(mild, rainFrom(5), 'road', 'long', 'road', 'moderate', 'F', { hours: 7 });
+    expect(rainItem(gear)).toMatchObject({ name: 'Packable rain cape', reason: '85% chance of rain during your ride' });
+  });
+  it('says "at your start" for a ride later on, "right now" for one starting now', () => {
+    const wet = { ...mild, weather_code: 63 };
+    expect(rainItem(buildGearList(wet, hours(2, () => ({})), 'road', 'medium', 'road', 'moderate', 'F', { hours: 2, later: true })).reason).toMatch(/^Rain at your start/);
+    expect(rainItem(buildGearList(wet, hours(2, () => ({})), 'road', 'medium', 'road', 'moderate', 'F', { hours: 2 })).reason).toMatch(/^Rain right now/);
+  });
+  it('calls snow snow: a shell when it\'s coming, a waterproof jacket when it\'s falling', () => {
+    const cold = { ...mild, temperature_2m: 30, apparent_temperature: 24 };
+    const coming = rainItem(buildGearList(cold, hours(3, k => k >= 1 ? { pop: 70, code: 73, fl: 24 } : { fl: 24 }), 'road', 'medium', 'road', 'moderate', 'F', { hours: 3 }));
+    expect(coming).toMatchObject({ name: 'Packable waterproof shell', reason: '70% chance of snow during your ride' });
+    const falling = rainItem(buildGearList({ ...cold, weather_code: 73 }, hours(3, () => ({ fl: 24 })), 'road', 'medium', 'road', 'moderate', 'F', { hours: 3 }));
+    expect(falling.name).toBe('Waterproof cycling jacket');
+    expect(falling.reason).toMatch(/^Snow right now/);
+  });
+  it('treats freezing rain as rain', () => {
+    expect(rainItem(buildGearList({ ...mild, weather_code: 66 }, hours(2, () => ({})), 'road', 'medium', 'road', 'moderate', 'F', { hours: 2 })).name).toBe('Waterproof cycling jacket');
+  });
+  it('packs sunscreen for the strongest sun of the ride, not its first hour', () => {
+    const gear = buildGearList(mild, hours(4, k => ({ uv: [2, 5, 7, 6][k] })), 'road', 'medium', 'road', 'moderate', 'F', { hours: 4 });
+    expect(gear.find(g => /sunscreen/.test(g.name)).reason).toBe('UV index 7 during your ride — high burn risk on exposed skin');
+  });
+  it('packs lights when the ride finishes near sunset or doesn\'t fit before dark', () => {
+    const lights = d => buildGearList(mild, hours(2, () => ({})), 'road', 'medium', 'road', 'moderate', 'F', { hours: 2, daylight: d }).find(g => /lights/.test(g.name));
+    expect(lights({ fits: true, spareMin: 56 })).toBeUndefined();
+    expect(lights({ fits: true, spareMin: 20 }).reason).toBe('You finish 20 min before sunset, as the light goes');
+    expect(lights({ fits: false, spareMin: 15 }).reason).toMatch(/doesn't fit before dark/);
+  });
+  it('carries an extra layer exactly when Prep says "Layer to carry"', () => {
+    const dropping = hours(3, k => ({ fl: 60 - 6 * k }));   // feels-like falls 12°F
+    const extra = ride => buildGearList(mild, dropping, 'road', 'medium', 'road', 'moderate', 'F', ride).find(g => /Extra layer/.test(g.name));
+    expect(extra({ hours: 3, layer: { kind: 'steady', delta: 4 } })).toBeUndefined();
+    expect(extra({ hours: 3, layer: { kind: 'add', delta: 9 } }).reason).toBe('Cools 9°F on the bike by the finish');
+    expect(extra({ hours: 3 }).reason).toBe('Feels-like drops 12°F during your ride');   // no plan: its own check
+  });
+  it('converts the temperature drop, not just its label, in °C', () => {
+    const r = buildGearList(mild, hours(3, () => ({})), 'road', 'medium', 'road', 'moderate', 'C', { hours: 3, layer: { kind: 'add', delta: 18 } }).find(g => /Extra layer/.test(g.name)).reason;
+    expect(r).toBe('Cools 10°C on the bike by the finish');
+  });
+});
