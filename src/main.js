@@ -24,7 +24,7 @@ import { withNBM } from './lib/weather-merge.js';
 import { fetchWithTimeout } from './lib/net.js';
 import { knownPlace, openMeteoGeocodeUrl, fromOpenMeteo } from './lib/places.js';
 import { buildGearList, alignGearWithFuel, airFeels } from './lib/gear.js';
-import { bestRideWindow, rideStarts } from './lib/window.js';
+import { bestRideWindow, rideStarts, addMinutes } from './lib/window.js';
 import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide, onRide } from './lib/plan.js';
 import html2canvas from 'html2canvas-pro';
 
@@ -1525,6 +1525,11 @@ function computePlan() {
   if (!plan) return null;
   plan.pinnedSel = pin;
   plan.pinned = !!(pin && plan.w && plan.date === pin.date && (pin.startHour == null || pin.startHour === plan.w.startHour));
+  // A pinned ride that's under way (its pin has lapsed with the start hour, or it
+  // was a "Go now"): a ride today that would start before it's back can't be
+  // pinned on top of it, so Prep says it's under way instead of offering a pin.
+  const riding = onRide(getRideSnapshot(), appState.weather.hourly, locationWall());
+  plan.riding = riding && plan.w && plan.date === ln.date && plan.w.start < riding.finish ? riding : null;
   if (plan.pinned) keepRideSnapshot(plan);
   return plan;
 }
@@ -1538,11 +1543,43 @@ function pinnedPlan() {
   keepRideSnapshot(plan);
   return plan;
 }
-function pinPlan(plan) {
-  setPlan(plan.date, plan.w.startHour);
+function pinPlan(plan, { fromToday = false } = {}) {
   viewPlan(null);
-  keepRideSnapshot(plan);
-  showToast(`\u{1F4CC} Pinned: ${planDayLabel(plan.date)} ${fmtClock(plan.w.start)} \u2013 ${fmtClock(plan.w.finish)}`);
+  if (plan.w.now) {
+    // "Go now" starts this hour, and a pin lapses once its start hour comes, so
+    // this one would be gone as soon as it was saved. Leaving now means the ride
+    // is under way from the tap: Today says when you're back, then asks how it went.
+    const start = locationWall(), finish = addMinutes(start, plan.w.mins);
+    localStorage.removeItem(PLAN_KEY);   // one pinned ride: this replaces any other
+    keepRideSnapshot({ ...plan, w: { ...plan.w, start, finish } }, { fresh: true });
+    showToast(`\u{1F6B4} Under way: back by ${fmtClock(finish)}`);
+    return;
+  }
+  setPlan(plan.date, plan.w.startHour);
+  keepRideSnapshot(plan, { fresh: true });
+  showToast(`\u{1F4CC} Pinned: ${planDayLabel(plan.date)} ${fmtClock(plan.w.start)} \u2013 ${fmtClock(plan.w.finish)}${fromToday ? ' \u00b7 pack list in Prep' : ''}`);
+}
+
+// Today's card action: a full-width button that pins the best ride on `date`.
+function pinButton(date, label) {
+  return '<button class="rp-plan-btn gl-pin" data-plan-pin="' + date + '">\u{1F4CC} ' + escHtml(label) + '</button>';
+}
+// The verdict words and colour for a plan, as the pinned line shows them.
+function planVerdictHtml(plan) {
+  const pv = plan.verdict;
+  const pc = pv.caution ? 'var(--band-caution)' : bandColor(pv.sev);
+  return '<b style="color:' + pc + '">' + escHtml(pv.caution ? `Ride with caution: ${pv.caution.label}` : verdictText(pv)) + '</b>';
+}
+// When today's ride is off: say what tomorrow's best ride is (times and verdict,
+// so you know what you'd pin) and offer to pin it. If no ride fits before dark
+// tomorrow either, open Prep on tomorrow, which says why. { text, button }.
+function tomorrowAction(date) {
+  const p = planFor({ date, startHour: null });
+  if (p?.w?.fits && p.date === date) return {
+    text: ' Tomorrow\u2019s best: <span class="gl-time">' + fmtClock(p.w.start) + ' \u2013 ' + fmtClock(p.w.finish) + '</span> \u00b7 ' + planVerdictHtml(p),
+    button: pinButton(date, 'Pin tomorrow\u2019s ride'),
+  };
+  return { text: '', button: '<button class="gl-go" data-plan-go="' + date + '">Plan tomorrow \u203a</button>' };
 }
 function unpinPlan() {
   const pin = pinnedSel();
@@ -1560,8 +1597,10 @@ const RIDE_KEY = 'ridecheck_ride';
 function getRideSnapshot() {
   try { const s = JSON.parse(localStorage.getItem(RIDE_KEY) || 'null'); return s?.pinned ? s : null; } catch { return null; }
 }
-function keepRideSnapshot(plan) {
-  const prev = getRideSnapshot();
+// `fresh`: a new pin, so an answer to an earlier pin of the same ride ("Take it
+// off Today") doesn't carry over and hide it again.
+function keepRideSnapshot(plan, { fresh = false } = {}) {
+  const prev = fresh ? null : getRideSnapshot();
   const snap = rideSnapshot(plan.w, {
     verdictText: plan.verdict.caution ? `Ride with caution: ${plan.verdict.caution.label}` : verdictText(plan.verdict),
     setup: { bikeType: appState.bikeType, rideType: appState.rideType, distanceMi: appState.distanceMi || null, unit: appState.unit, intensity: appState.intensity },
@@ -1571,7 +1610,7 @@ function keepRideSnapshot(plan) {
   localStorage.setItem(RIDE_KEY, JSON.stringify({ ...snap, pinned: true }));
 }
 function locationWall() {
-  const ln = locationNow(), m = Math.round((ln.hourF - ln.hour) * 60);
+  const ln = locationNow(), m = Math.min(59, Math.round((ln.hourF - ln.hour) * 60));   // 59 at most: never "14:60"
   return `${ln.date}T${String(ln.hour).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 const FEELS = [['great', '😄', 'Great'], ['good', '👍', 'Good'], ['tough', '😤', 'Tough'], ['bad', '😞', 'Bad']];
@@ -1764,6 +1803,7 @@ function setupSetupSheet() {
 // Pinning is the one commitment on this screen, so it gets the one primary
 // button; pinned, it turns into a quiet "Pinned to Today · Unpin".
 function pinRow(plan) {
+  if (plan.riding) return `<div class="rp-pin on"><span>\u{1F6B4} Under way, back by ${fmtClock(plan.riding.finish)}</span><button class="rp-link" data-ride-skip>Take it off</button></div>`;
   if (plan.pinned) return '<div class="rp-pin on"><span>\u{1F4CC} Pinned to the Today tab</span><button class="rp-link" id="rpUnpin">Unpin</button></div>';
   const pin = plan.pinnedSel;
   const other = pin ? `${planDayLabel(pin.date)}${pin.startHour != null ? ' ' + fmtHourOnly(`${pin.date}T${String(pin.startHour).padStart(2, '0')}:00`) : ''}` : '';
@@ -1915,7 +1955,19 @@ function setupRidePlan() {
       return refreshPlan(false);
     }
   });
-  // "Plan it ›" on the hero, "Plan this ride" on a day sheet, "Your ride …" on the
+  // "📌 Pin this ride" on Today's card: pin the best ride that day and stay on
+  // Today, which now shows it as "📌 Your ride …" (or, for "Go now", under way).
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-plan-pin]');
+    if (!b) return;
+    e.preventDefault();
+    const p = planFor({ date: b.dataset.planPin, startHour: null });
+    if (!p?.w) return refreshPlan();
+    pinPlan(p, { fromToday: true });
+    if (navigator.vibrate) navigator.vibrate(10);
+    refreshPlan();
+  });
+  // "Plan tomorrow ›" on the hero, "Plan this ride" on a day sheet, "Your ride …" on the
   // hero: open Prep on that day (or on the pinned ride) without pinning anything.
   document.addEventListener('click', e => {
     const go = e.target.closest('[data-plan-go]');
@@ -4021,6 +4073,9 @@ function setupForecastDetail() {
 function renderGlanceable(current, hourly, score) {
   const el = $('glanceable');
   if (!el) return;
+  // The card's action button (#heroAction, under the reasons); empty unless a branch below sets it.
+  const act = $('heroAction') || {};
+  act.innerHTML = '';
 
   const fl = current.apparent_temperature ?? current.temperature_2m ?? 70;
   const wind = current.wind_speed_10m ?? 0;
@@ -4098,31 +4153,37 @@ function renderGlanceable(current, hourly, score) {
   }
   const plan = indoor ? null : pinnedPlan();
   if (plan) {
-    const pv = plan.verdict;
-    const pc = pv.caution ? 'var(--band-caution)' : bandColor(pv.sev);
-    const pt = pv.caution ? `Ride with caution: ${pv.caution.label}` : verdictText(pv);
-    el.innerHTML = '<button class="gl-plan-line" data-plan-go="keep">\u{1F4CC} Your ride <span class="gl-time">' + escHtml(planDayLabel(plan.date)) + ' ' + fmt(plan.w.start) + ' \u2013 ' + fmt(plan.w.finish) + '</span> \u00b7 <b style="color:' + pc + '">' + escHtml(pt) + '</b> <span class="gl-plan">\u203a</span></button>' + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = '<button class="gl-plan-line" data-plan-go="keep">\u{1F4CC} Your ride <span class="gl-time">' + escHtml(planDayLabel(plan.date)) + ' ' + fmt(plan.w.start) + ' \u2013 ' + fmt(plan.w.finish) + '</span> \u00b7 ' + planVerdictHtml(plan) + ' <span class="gl-plan">\u203a</span></button>' + heatWarning + stormWarning + aqiWarning;
     return;
   }
-  const planLink = !indoor && timeLead && bestWindow?.fits ? ' <button class="gl-plan" data-plan-go="' + locationNow().date + '">Plan it \u203a</button>' : '';
+  // The card's one action, under the reasons: a full-width button that pins the
+  // ride, so Today changes the moment it's tapped (the line above becomes
+  // "Your ride ..."). It used to be "Plan it", a link at the end of the
+  // sentence that only opened Prep: Today looked the same after, as if the tap
+  // had done nothing.
+  if (!indoor && timeLead && bestWindow?.fits) act.innerHTML = pinButton(locationNow().date, 'Pin this ride');
   // After dark the low score is the dark, not the weather: point at tomorrow instead of "rest day".
   const tomorrow = appState.weather?.daily?.time?.[1];
   if (!bestWindow && !indoor && tomorrow && hourly?.time?.length) {
-    el.innerHTML = 'No daylight left to ride today \u00b7 <button class="gl-plan" data-plan-go="' + tomorrow + '">Plan tomorrow \u203a</button>' + heatWarning + stormWarning + aqiWarning;
+    const t = tomorrowAction(tomorrow);
+    el.innerHTML = 'No daylight left to ride today.' + t.text + heatWarning + stormWarning + aqiWarning;
+    act.innerHTML = t.button;
     return;
   }
 
   // When today's ride is off (too little daylight left for it, no good window,
   // rest day), point at tomorrow, the same as after dark, instead of a dead end.
-  const planTomorrow = !indoor && tomorrow && hourly?.time?.length ? '<button class="gl-plan" data-plan-go="' + tomorrow + '">Plan tomorrow \u203a</button>' : '';
+  const t = !indoor && tomorrow && hourly?.time?.length ? tomorrowAction(tomorrow) : null;
   if (score < 20) {
-    el.innerHTML = 'Consider a rest day or ride indoors' + (planTomorrow ? ' \u00b7 ' + planTomorrow : '.') + heatWarning + stormWarning + aqiWarning;
+    el.innerHTML = 'Consider a rest day or ride indoors.' + (t ? t.text : '') + heatWarning + stormWarning + aqiWarning;
+    act.innerHTML = t ? t.button : '';
   } else if (!timeLead) {
-    el.innerHTML = windowText + ' \u00b7 ' + (planTomorrow || '<span class="gl-kit">' + cap1(kit) + '</span>' + windText) + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
+    el.innerHTML = windowText + (t ? '.' + t.text : ' \u00b7 <span class="gl-kit">' + cap1(kit) + '</span>' + windText) + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
+    if (t) act.innerHTML = t.button;
   } else if (score < 35) {
-    el.innerHTML = windowText + ' if you must \u2014 ' + kit + planLink + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
+    el.innerHTML = windowText + ' if you must \u2014 ' + kit + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   } else {
-    el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + planLink + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
+    el.innerHTML = windowText + ' in <span class="gl-kit">' + kit + '</span>' + windText + heatWarning + stormWarning + aqiWarning + lastRideLikeHtml(current.temperature_2m);
   }
   if (indoor) el.innerHTML += INDOOR_NOTE;
 }
