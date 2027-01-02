@@ -91,16 +91,47 @@ describe('humidity only raises sweat rate when it is not cold', () => {
     expect(damp.waterOz).toBe(dry.waterOz);
   });
 
-  it('humid mild air still does', () => {
-    const dry = buildFuelingPlan(wx(55, 50), 30, 'road', 70, 'moderate', 'road');
-    const damp = buildFuelingPlan(wx(55, 90), 30, 'road', 70, 'moderate', 'road');
-    expect(damp.waterOz).toBeGreaterThan(dry.waterOz);
+  // Sweat goes by dew point, not relative humidity: 90% at 55°F is a dry ~52°F
+  // dew point (a cool wet day), while 85% at 66°F is a sticky ~61°F.
+  it('sticky air (dew point 60°F or more) adds sweat; damp cool air doesn\'t', () => {
+    const at = (fl, rh) => buildFuelingPlan(wx(fl, rh), 30, 'road', 70, 'moderate', 'road').waterOz;
+    expect(at(55, 90)).toBe(at(55, 50));
+    expect(at(66, 85)).toBeGreaterThan(at(66, 40));
   });
 
-  it('no electrolyte capsules for humidity alone in the cold', () => {
-    const cold = hyd(buildGearList(wx(36, 90), emptyHourly, 'road', 'medium', 'road', 'moderate', 'F'));
-    const mild = hyd(buildGearList(wx(55, 90), emptyHourly, 'road', 'medium', 'road', 'moderate', 'F'));
-    expect(cold).not.toContain('Electrolyte capsules in pocket');
-    expect(mild).toContain('Electrolyte capsules in pocket');
+  it('salt caps only in the heat, not for humidity alone', () => {
+    const caps = (fl, rh) => hyd(buildGearList(wx(fl, rh), emptyHourly, 'road', 'medium', 'road', 'moderate', 'F')).includes('Electrolyte capsules in pocket');
+    expect([caps(36, 90), caps(55, 90), caps(66, 85), caps(90, 50)]).toEqual([false, false, false, true]);
+  });
+});
+
+// The timeline's electrolyte step and the pack list's bottle line follow one rule
+// (needsElectrolytes): 2 hours or more, hot, or muggy.
+describe('electrolytes — the timeline and the pack list agree', () => {
+  const both = (fl, rh, mi, dur = 'medium') => {
+    const plan = buildFuelingPlan(wx(fl, rh), mi, 'road', 77, 'moderate', 'road');
+    const bottle = hyd(alignGearWithFuel(buildGearList(wx(fl, rh), emptyHourly, 'road', dur, 'road', 'moderate', 'F'), plan)).find(n => /bottle/.test(n));
+    return { timeline: plan.events.some(e => /Electrolyte/.test(e.what)), packed: / \+ electrolyte tabs$/.test(bottle), why: plan.events.find(e => /Electrolyte/.test(e.what))?.why };
+  };
+  it('a cold 94-minute ride: neither (it used to be in the timeline only)', () => {
+    expect(both(34, 90, 25)).toMatchObject({ timeline: false, packed: false });
+  });
+  it('a cold ride over 2 hours: both', () => {
+    expect(both(34, 60, 35)).toMatchObject({ timeline: true, packed: true });
+  });
+  it('a hot 94-minute ride: both, and no hyponatremia scare', () => {
+    const r = both(90, 50, 25);
+    expect(r).toMatchObject({ timeline: true, packed: true });
+    expect(r.why).toMatch(/^Replaces the ~\d+mg of sodium you'll sweat out/);
+  });
+  it('a muggy 94-minute ride: both', () => {
+    expect(both(66, 85, 25)).toMatchObject({ timeline: true, packed: true });
+  });
+});
+
+describe('caffeine', () => {
+  it('lands in the final third, as it says', () => {
+    const e = buildFuelingPlan(wx(60, 50), 30, 'road', 77, 'moderate', 'road').events.find(x => /Caffeine/.test(x.what));
+    expect(e.when).toBe('~75 min in (final third)');   // 30 mi road = 113 min; 2/3 of it
   });
 });

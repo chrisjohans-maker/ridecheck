@@ -2077,10 +2077,10 @@ function renderFueling(cond) {
         </div>
       `).join('')}
     </div>
-    <div style="margin-top:14px;">
+    ${plan.totalCarbsDuring > 0 ? `<div style="margin-top:14px;">
       <div style="font-size:0.72rem;font-weight:600;color:var(--text-muted);margin-bottom:8px;">🍫 On-bike fuel — tap for the scored breakdown</div>
       <div style="display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;">${foodPickChipsHtml(['Energy gel', 'Energy bar', 'Banana', 'Dates', 'Clif Bloks', 'Stroopwafel'])}</div>
-    </div>
+    </div>` : `<div style="margin-top:12px;font-size:0.8rem;color:var(--text-muted)">Under an hour: no food needed on the bike, just water.</div>`}
     <p class="fueling-note">${appState.bikeType === 'ebike' ? '⚡ E-bike: estimates reduced ~50% for assisted effort. ' : ''}Based on ${distLabel} ${appState.rideType} ride at ${airFeels(current.temperature_2m, current.apparent_temperature, appState.tempUnit)}${appState.elevationM && appState.elevationM > 800 ? ` · ${Math.round(appState.elevationM)}m elevation` : ""}. Assumes ${Math.round(appState.weightKg)}kg rider.</p>
   `;
   wireFoodPickChips(el);
@@ -5376,6 +5376,22 @@ function renderWeekForecast(daily) {
   
 
 // ── FOOD TAB ──
+// The ride the Food tab plans meals around: the pinned ride, else today's best
+// window while it's still ahead. { date, start, leadH, feels } or null. After
+// today's last chance, tomorrow's pinned ride or best window (for dinner).
+function nextRideForFood() {
+  const W = appState.weather;
+  if (!W?.hourly?.time?.length) return null;
+  if (appState.rideType === 'stationary' || appState.bikeType === 'stationary') return null;
+  const ln = locationNow(), wall = locationWall();
+  const lead = start => (Date.parse(start.slice(0, 16) + ':00Z') - Date.parse(wall + ':00Z')) / 3.6e6;
+  const shape = p => p?.w?.fits && p.w.start > wall
+    ? { date: p.date, start: p.w.start, leadH: lead(p.w.start), feels: W.hourly.apparent_temperature?.[p.w.startIdx] ?? null } : null;
+  const pin = pinnedPlan();
+  if (pin) return shape(pin);
+  return shape(planFor({ date: ln.date, startHour: null })) || (W.daily?.time?.[1] ? shape(planFor({ date: W.daily.time[1], startHour: null })) : null);
+}
+
 function renderFoodTab() {
   const catEl = $('foodTabCategories');
   const chipsEl = $('foodTabChips');
@@ -5399,14 +5415,28 @@ function renderFoodTab() {
   const alreadyWired = catEl._wired;
 
   // ── SMART PICKS based on context ──
-  const hour = locationNow().hour; // location wall-clock, not the device's
-  const fl = appState.weather?.current?.apparent_temperature ?? appState.weather?.current?.temperature_2m ?? 70;
+  // Keyed to your ride when there is one: the pinned ride, else today's best
+  // window (the one Today suggests), timed by how long until it starts; the
+  // evening before tomorrow's ride, dinner for it. Otherwise the clock. Picks
+  // used to follow the clock alone, so 3–7 PM said "Post-ride? Refuel" whether
+  // or not you had ridden.
+  const ln = locationNow(), hour = ln.hour; // location wall-clock, not the device's
+  const next = nextRideForFood();
+  const nowFl = appState.weather?.current?.apparent_temperature ?? appState.weather?.current?.temperature_2m ?? 70;
+  const fl = next?.feels ?? nowFl;   // dress the menu for the ride, like the kit
   const isHot = fl >= 85;
   const isCold = fl < 45;
 
-  // Check if rider recently logged a ride (within 3 hours)
+  // Check if rider recently logged a ride (within 3 hours of its end). Date-only
+  // entries (imports) carry no time, so they never count as recent.
   const log = getRideLog();
-  const recentRide = log.length && (Date.now() - new Date(log[0].date).getTime()) < 3 * 3600000;
+  const endMs = e => {
+    if (typeof e?.date !== 'string' || e.date.length < 16) return NaN;
+    const t = new Date(e.date).getTime();   // wall-clock string, read as the device's local time
+    return t + ((e.source === 'plan' || e.stravaId) && e.durationMins ? e.durationMins * 60000 : 0);   // those carry the start time
+  };
+  const recentRide = log.length && (Date.now() - endMs(log[0])) < 3 * 3600000;
+  const rodeToday = log.some(e => typeof e?.date === 'string' && e.date.slice(0, 10) === ln.date);
 
   appState._recoveryPlan = '';
   let smartTitle = '';
@@ -5446,6 +5476,28 @@ function renderFoodTab() {
     smartTitle = smartTitle;
     // Store recovery plan to inject after smart picks
     appState._recoveryPlan = recoveryPlan;
+  } else if (next && next.date === ln.date) {
+    // Before today's ride, by how long until it starts.
+    const at = fmtClock(next.start), lead = next.leadH;
+    // Each bucket holds foods whose own timing label fits the lead (Pasta "3-4 hrs
+    // before" only with 3+ hours to go, and so on).
+    if (lead >= 2) {
+      smartTitle = '\u{1F35D} Riding at ' + at + '? Eat a real meal now';
+      smartPicks = isHot ? ['Oatmeal','Bagel','Eggs','Cereal','Smoothie','Water']
+        : lead >= 3 ? ['Pasta','Rice','Oatmeal','Bagel','Eggs','Sweet potato']
+        : ['Oatmeal','Bagel','Eggs','Pancakes','Cereal','Peanut butter toast'];
+    } else if (lead >= 1) {
+      smartTitle = '\u{1F96F} Riding at ' + at + '? A carb snack now';
+      smartPicks = isHot ? ['Smoothie','Banana','Energy bar','Fig bar','Coconut water','Water'] : ['Banana','Smoothie','Energy bar','Trail mix','Fig bar','Greek yogurt'];
+    } else {
+      smartTitle = '\u{1F34C} Riding at ' + at + '? Quick carbs now';
+      smartPicks = isHot ? ['Banana','Dates','Energy gel','Electrolyte drink','Water','Watermelon'] : ['Banana','Dates','Fig bar','Energy gel','Coffee','Water'];
+    }
+  } else if (next && hour >= 15) {
+    // The evening before tomorrow's ride: dinner is its fuel.
+    smartTitle = '\u{1F319} Riding tomorrow at ' + fmtClock(next.start) + '? Carbs tonight';
+    smartPicks = ['Pasta','Rice','Sweet potato','Chicken breast','Salmon','Water'];
+    smartContext = 'tonight';
   } else if (hour < 9) {
     smartTitle = '\u{2600}\uFE0F Morning ride? Fuel up';
     smartPicks = ['Oatmeal','Banana','Peanut butter toast','Coffee','Eggs','Greek yogurt'];
@@ -5458,7 +5510,7 @@ function renderFoodTab() {
     smartTitle = '\u{1F34C} Afternoon ride picks';
     smartPicks = ['Energy bar','Banana','Trail mix','Fig bar','Stroopwafel','Water'];
     if (isHot) smartPicks = ['Watermelon','Coconut water','Electrolyte tablets','Energy gel','Banana','Water'];
-  } else if (hour < 19) {
+  } else if (hour < 19 && rodeToday) {
     smartTitle = '\u{1F37D}\uFE0F Post-ride? Refuel';
     smartPicks = ['Chicken breast','Rice bowl','Pasta','Chocolate milk','Sweet potato','Protein smoothie'];
     smartContext = 'post';
@@ -5468,7 +5520,9 @@ function renderFoodTab() {
     smartContext = 'post';
   }
 
-  if (isCold && !recentRide) {
+  // A cold morning before riding: warm food. (This used to replace every pick
+  // when cold, recovery and evening included: oatmeal and pancakes at 8 PM.)
+  if (isCold && !recentRide && !next && hour < 12) {
     smartTitle = '\u{2744}\uFE0F Cold day picks';
     smartPicks = ['Oatmeal','Soup','Coffee','Pasta','Sweet potato','Pancakes'];
   }
@@ -5479,8 +5533,8 @@ function renderFoodTab() {
     const color = f.score >= 75 ? 'var(--green)' : f.score >= 50 ? '#E9A01A' : '#C1121F';
     // In a recovery context, show a post-ride label — never the pre-ride
     // "hrs before" timing (foods like Pasta/Sweet potato are edible both ways).
-    const timingLabel = smartContext === 'post'
-      ? 'after ride'
+    const timingLabel = smartContext === 'post' ? 'after ride'
+      : smartContext === 'tonight' ? 'tonight'
       : (f.preTiming || f.when.split(",")[0]);
     return '<button class="smart-pick" data-food="' + escHtml(f.name) + '" style="flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;cursor:pointer;-webkit-appearance:none;min-width:80px;font-family:inherit">' +
       '<span style="font-family:var(--font-data);font-weight:700;font-size:1rem;color:' + color + '">' + f.score + '</span>' +
