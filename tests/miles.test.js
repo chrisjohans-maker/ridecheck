@@ -3,6 +3,7 @@ import { geoArea } from 'd3-geo';
 import { milestones, distanceInContext, EARTH_MI } from '../src/lib/context.js';
 import { rideSeries, milesAtTime, timeAtMiles, replayPlan, replayAt } from '../src/lib/replay.js';
 import { decode, landGeometry } from '../src/lib/landgeo.js';
+import { fitZoom, followExtent, ZMAX } from '../src/lib/globe.js';
 
 const CHI = { name: 'Chicago', lat: 41.8756, lon: -87.6244 };
 const ride = (date, distanceMi) => ({ date: `${date}T08:00`, distanceMi });
@@ -106,5 +107,33 @@ describe('land geometry', () => {
     // all the land together is ~29% of the Earth
     const share = g.land.geometries.reduce((x, p) => x + geoArea(p), 0) / (4 * Math.PI);
     expect(share).toBeGreaterThan(0.25); expect(share).toBeLessThan(0.33);
+  });
+});
+
+describe('globe camera', () => {
+  // the sheet's canvas on a 390 px phone: 390 × 300, globe radius 136
+  const W = 390, H = 300, R = 136;
+  const mm = milestones(days(120, 35), CHI);
+  const cities = mm.stops.filter(c => !c.world);
+  it('frames the reach and the next city it is heading for', () => {
+    expect(followExtent(0, cities)).toBeCloseTo(cities[0].mi / (EARTH_MI / 360) * 1.25, 6);
+    const mid = (cities[2].mi + cities[3].mi) / 2;   // past the third city, short of the fourth
+    expect(followExtent(mid, cities)).toBeCloseTo(cities[3].mi / (EARTH_MI / 360) * 1.25, 6);
+    expect(followExtent(1e6, cities)).toBeCloseTo(1e6 / (EARTH_MI / 360) * 1.25, 6);   // nothing left ahead: the reach
+  });
+  it('closes in while the miles are few and pulls back as they grow', () => {
+    const z = mi => fitZoom(followExtent(mi, cities), W, H, R);
+    expect(z(0)).toBe(ZMAX);
+    const zs = [0, 200, 600, 1200, 2500, 4200].map(z);
+    for (let i = 1; i < zs.length; i++) expect(zs[i]).toBeLessThanOrEqual(zs[i - 1]);
+    expect(z(4200)).toBe(1);   // a big season: the whole globe, as before
+  });
+  it('fits what it frames inside the canvas, and never zooms out past the globe', () => {
+    for (const ext of [2, 5, 10, 20, 40]) {
+      const z = fitZoom(ext, W, H, R);
+      if (z < ZMAX && z > 1) expect(R * z * Math.sin(ext * Math.PI / 180)).toBeCloseTo(Math.min(W, H) / 2 - 18, 6);
+    }
+    expect(fitZoom(90, W, H, R)).toBe(1);
+    expect(fitZoom(0, W, H, R)).toBe(ZMAX);
   });
 });
