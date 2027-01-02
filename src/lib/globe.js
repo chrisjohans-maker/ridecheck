@@ -6,6 +6,9 @@
 //   const g = createGlobe(canvas, { home, stops, rides, onChange })
 //   g.toggle()  play / pause        g.scrub(0..1)  a point in the season
 //   g.select(name)  swing to a city  g.destroy()
+// The camera follows the reach: close in on home while the miles are few,
+// pulling back as the circle grows, so the first cities aren't a clump.
+// Drag to spin, pinch (or trackpad pinch) to zoom, double-tap for home.
 // onChange({ mi, t, frac, next, sel, playing, atEnd }) after every change.
 import { geoOrthographic, geoPath, geoCircle, geoGraticule10, geoDistance, geoInterpolate } from 'd3-geo';
 import { landGeometry } from './landgeo.js';
@@ -13,7 +16,23 @@ import { rideSeries, milesAtTime, timeAtMiles, replayPlan, replayAt } from './re
 import { EARTH_MI } from './context.js';
 
 const MI_PER_DEG = EARTH_MI / 360;
-const TILT = 8;   // home sits a little above the middle
+const TILT = 8;   // home sits a little above the middle (at the whole-globe view)
+export const ZMAX = 7;   // closest zoom: about 800 mi across; the land outline is 1:110m
+const FRAME = 1.25;      // room round what's framed, as a share of its reach
+const PAD = 18;          // px kept clear at the canvas edge
+
+// The zoom (1 = the whole globe in view) at which everything within `ext`
+// degrees of the view's centre fits a w × h canvas whose globe radius is r px.
+export function fitZoom(ext, w, h, r, zmax = ZMAX) {
+  const s = Math.sin(Math.min(90, Math.max(0.05, ext)) * Math.PI / 180);
+  return Math.max(1, Math.min(zmax, (Math.min(w, h) / 2 - PAD) / (r * s)));
+}
+// What the camera frames at `mi` miles, in degrees from home: the reach and
+// the next city it's heading for.
+export function followExtent(mi, cities) {
+  const next = cities.find(c => !c.world && c.mi > mi + 1e-9);
+  return Math.max(mi, next ? next.mi : 0) / MI_PER_DEG * FRAME;
+}
 const rad = Math.PI / 180;
 
 const PAL = {
@@ -48,6 +67,7 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
 
   let W = 0, H = 0, R = 0;
   let mi = total, selected = null, playing = null, follow = true, target = null, raf = 0, last = 0;
+  let z = 1, zTarget = null;   // zoom, and the zoom it's easing to
   let scrubT = null;   // the calendar point the scrubber is on, while it's the one in charge
   const pops = [];
   const radius = m => Math.min(m / MI_PER_DEG, 180);
@@ -55,19 +75,22 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
   // the visible half, then turning away from home so the last uncovered
   // patch, round the far side, stays in view; once the circle closes over
   // the whole world, back home.
-  function baseRot(m) {
+  // Zoomed in, the camera frames the reach and the next city; the tilt
+  // shrinks with the zoom so home stays near the middle.
+  function view(m) {
     const r = radius(m), θ = r >= 179.5 ? 0 : Math.min(180, Math.max(0, (r - 65) * 180 / 115));
     const c = θ > 0 ? destination(home, farBearing, θ) : home;
-    return [-c.lon, -c.lat + TILT * (1 - θ / 180), 0];
+    const zz = θ > 0 ? 1 : fitZoom(followExtent(m, cities), W, H, R);
+    return { rot: [-c.lon, -c.lat + TILT * (1 - θ / 180) / zz, 0], z: zz };
   }
-  let rot = baseRot(mi);
+  let rot = [0, 0, 0];
 
   function size() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     W = canvas.clientWidth; H = canvas.clientHeight; R = Math.max(40, Math.min(W, H) / 2 - 14);
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    proj.scale(R).translate([W / 2, H / 2]);
+    proj.translate([W / 2, H / 2]).clipExtent([[-2, -2], [W + 2, H + 2]]);
   }
   const visible = ll => geoDistance(ll, [-rot[0], -rot[1]]) < Math.PI / 2 - 0.02;
   const nextCity = () => cities.find(c => c.mi > mi + 1e-9) || null;
@@ -79,14 +102,15 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
 
   function draw(now) {
     const P = PAL[document.body.classList.contains('dark') ? 'dark' : 'light'];
-    proj.rotate(rot);
+    const RZ = R * z;
+    proj.rotate(rot).scale(RZ);
     ctx.clearRect(0, 0, W, H);
     ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
     const cx = W / 2, cy = H / 2;
-    let g = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.14);
+    let g = ctx.createRadialGradient(cx, cy, RZ * 0.92, cx, cy, RZ * 1.14);
     g.addColorStop(0, P.glow); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.14, 0, 2 * Math.PI); ctx.fill();
-    g = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.05, cx, cy, R * 1.02);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, RZ * 1.14, 0, 2 * Math.PI); ctx.fill();
+    g = ctx.createRadialGradient(cx - RZ * 0.35, cy - RZ * 0.4, RZ * 0.05, cx, cy, RZ * 1.02);
     g.addColorStop(0, P.ocean0); g.addColorStop(1, P.ocean1);
     ctx.beginPath(); path(SPHERE); ctx.fillStyle = g; ctx.fill();
     ctx.beginPath(); path(GRAT); ctx.strokeStyle = P.grat; ctx.lineWidth = 0.6; ctx.stroke();
@@ -174,6 +198,8 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
     if (sel) label(sel.name, [sel.lon, sel.lat], true, P.text);
     if (next && next !== sel) label(next.name, [next.lon, next.lat], false, P.muted);
     for (const p of pops) if (p.c !== sel) label(p.c.name, [p.c.lon, p.c.lat], false, P.text);
+    // Zoomed in there's room: name the other cities reached, where they fit.
+    if (z >= 1.5) for (const c of [...cities].reverse()) if (c.mi <= mi + 1e-9 && c !== sel) label(c.name, [c.lon, c.lat], false, P.muted);
   }
 
   function notify() {
@@ -197,8 +223,13 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
       if (at.done) { mi = total; playing = null; }
       notify();
     }
-    if (follow) target = baseRot(mi);
+    if (follow) { const v = view(mi); target = v.rot; zTarget = v.z; }
     let moving = false;
+    if (zTarget != null) {   // eased in log space, so zooming in and out feel alike
+      const k = 1 - Math.exp(-dt / 160), dz = Math.log(zTarget / z);
+      if (Math.abs(dz * (1 - k)) < 0.002) { z = zTarget; if (!follow) zTarget = null; }
+      else { z *= Math.exp(dz * k); moving = true; }
+    }
     if (target) {
       const k = 1 - Math.exp(-dt / 110);
       const dl = ((target[0] - rot[0]) % 360 + 540) % 360 - 180, dp = target[1] - rot[1];
@@ -231,31 +262,74 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
     mi = milesAtTime(series, scrubT);
     notify(); kick();
   }
+  // Swing to a city: home and the city both in view, as close as fits.
   function select(name) {
     const c = cities.find(x => x.name === name);
     if (!c) return;
     if (playing) playing = null;
     selected = name; follow = false;
-    const mid = geoInterpolate(H_LL, [c.lon, c.lat])(0.4);
-    target = [-mid[0], -mid[1] + TILT, 0];
-    if (reduced) rot = target.slice();
+    const ll = [c.lon, c.lat], mid = geoInterpolate(H_LL, ll)(0.4);
+    zTarget = fitZoom(geoDistance(H_LL, ll) / rad * 0.6 * FRAME + 0.6, W, H, R);
+    target = [-mid[0], -mid[1] + TILT / zTarget, 0];
+    if (reduced) { rot = target.slice(); z = zTarget; }
     notify(); kick();
   }
-  function recentre() { follow = true; if (reduced) rot = baseRot(mi); kick(); }
+  function recentre() { follow = true; if (reduced) ({ rot, z } = view(mi)); kick(); }
+  // Zoom to `zz`. With `at` ([lon, lat] and the canvas point it should stay
+  // under), the globe turns so that place stays put: under the fingers, or the
+  // pointer, instead of sliding toward the middle.
+  const zoomTo = (zz, at) => {
+    follow = false; target = null; zTarget = null; z = Math.max(1, Math.min(ZMAX, zz));
+    if (at) for (let i = 0; i < 3; i++) {
+      const p = proj.rotate(rot).scale(R * z)(at.ll), k = 180 / (Math.PI * R * z);
+      if (!p) break;
+      rot = [rot[0] + (at.x - p[0]) * k, Math.max(-85, Math.min(85, rot[1] - (at.y - p[1]) * k)), 0];
+    }
+    kick();
+  };
+  // The place under a canvas point, or null off the globe's edge.
+  const placeAt = (x, y) => {
+    const ll = proj.rotate(rot).scale(R * z).invert([x, y]);
+    return ll && Number.isFinite(ll[0]) && Number.isFinite(ll[1]) && visible(ll) ? ll : null;
+  };
+  const local = (cx, cy) => { const b = canvas.getBoundingClientRect(); return [cx - b.left, cy - b.top]; };
+  const anchorAt = (cx, cy, ll) => { const [x, y] = local(cx, cy); return ll ? { ll, x, y } : null; };
 
-  // Drag to spin; tap a city to pick it; double-tap to come back home.
-  let drag = null, lastTap = 0;
-  const down = e => { try { canvas.setPointerCapture(e.pointerId); } catch { /* not every pointer can be captured */ } drag = { x: e.clientX, y: e.clientY, r: rot.slice(), moved: false }; };
+  // Drag to spin; pinch to zoom; tap a city to pick it; double-tap to come back home.
+  let drag = null, lastTap = 0, pinch = null;
+  const pts = new Map();   // pointers down: id → { x, y }
+  const spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  const midpoint = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2]; };
+  const grab = (x, y, moved) => ({ x, y, r: rot.slice(), moved });
+  const down = e => {
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* not every pointer can be captured */ }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) {   // a pinch holds on to the place between the fingers
+      const [mx, my] = midpoint();
+      pinch = { d: spread(), z, ll: placeAt(...local(mx, my)) }; drag = null; lastTap = 0; zoomTo(z);
+    }
+    else if (pts.size === 1) drag = grab(e.clientX, e.clientY, false);
+  };
   const move = e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) { if (pts.size >= 2) zoomTo(pinch.z * spread() / pinch.d, anchorAt(...midpoint(), pinch.ll)); return; }
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
-    drag.moved = true; follow = false; target = null;
-    const k = 180 / (Math.PI * R);
+    drag.moved = true; follow = false; target = null; zTarget = null;
+    const k = 180 / (Math.PI * R * z);   // the land follows the finger at any zoom
     rot = [drag.r[0] + dx * k, Math.max(-85, Math.min(85, drag.r[1] - dy * k)), 0];
     kick();
   };
   const up = e => {
+    pts.delete(e.pointerId);
+    if (pinch) {   // a pinch is never a tap; the finger left keeps spinning
+      if (pts.size < 2) pinch = null;
+      const [p] = pts.values();
+      drag = !pinch && p ? grab(p.x, p.y, true) : null;
+      return;
+    }
     const d = drag; drag = null;
     if (!d || d.moved) return;
     const now = performance.now();
@@ -273,15 +347,29 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
     }
     if (best) select(best.name);
   };
-  const cancel = () => { drag = null; };
+  const cancel = e => { pts.delete(e.pointerId); pinch = null; drag = null; };
+  // A trackpad pinch: ctrl + wheel in Chrome and Firefox, gesture events in
+  // Safari (which, on a phone, also fire beside the pointers: those win).
+  const wheel = e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoomTo(z * Math.exp(-e.deltaY * 0.01), anchorAt(e.clientX, e.clientY, placeAt(...local(e.clientX, e.clientY))));
+  };
+  let gz = 1, gll = null;
+  const gStart = e => { if (pts.size) return; e.preventDefault(); gz = z; gll = placeAt(...local(e.clientX, e.clientY)); };
+  const gChange = e => { if (pts.size) return; e.preventDefault(); zoomTo(gz * e.scale, anchorAt(e.clientX, e.clientY, gll)); };
   const onResize = () => { size(); kick(); };
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', cancel);
+  canvas.addEventListener('wheel', wheel, { passive: false });
+  canvas.addEventListener('gesturestart', gStart);
+  canvas.addEventListener('gesturechange', gChange);
   window.addEventListener('resize', onResize);
 
   size();
+  ({ rot, z } = view(mi));
   draw(performance.now());
   notify();
   // A canvas only uses a web font once it has loaded; redraw the labels then.
@@ -294,6 +382,7 @@ export function createGlobe(canvas, { home, stops, rides, onChange = () => {}, r
       playing = null; if (raf) cancelAnimationFrame(raf); raf = 0;
       canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move);
       canvas.removeEventListener('pointerup', up); canvas.removeEventListener('pointercancel', cancel);
+      canvas.removeEventListener('wheel', wheel); canvas.removeEventListener('gesturestart', gStart); canvas.removeEventListener('gesturechange', gChange);
       window.removeEventListener('resize', onResize);
     },
   };

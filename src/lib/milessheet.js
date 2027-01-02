@@ -31,7 +31,7 @@ export function mountMiles(root, { rides, home, trip, scopeLabel, allTime, unit 
         <canvas class="mm-canvas" role="img" aria-label="${esc(`Globe: everywhere within ${dist(m.total)} of ${home.name} in a straight line, with the ${cities.length} cities these miles reached`)}"></canvas>
         <div class="mm-map-msg">Loading the globe…</div>
         ${watchCta ? '<button type="button" class="mm-watch" hidden>▶ Watch the season</button>' : ''}
-        <div class="mm-hint" hidden>Drag to spin · double-tap for home</div>
+        <div class="mm-hint" hidden>Drag to spin · pinch to zoom · double-tap for home</div>
       </div>
       <div class="mm-player" hidden>
         <button type="button" class="mm-play" aria-label="Play the season">▶</button>
