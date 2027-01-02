@@ -1572,6 +1572,15 @@ function pinPlan(plan, { fromToday = false } = {}) {
 function pinButton(date, label) {
   return '<button class="rp-plan-btn gl-pin" data-plan-pin="' + date + '">\u{1F4CC} ' + escHtml(label) + '</button>';
 }
+// Today's card: open Prep (what to wear, pack and eat) on the ride, without pinning.
+// `date` is the day, or 'keep' for the pinned ride.
+function prepButton(date, label) {
+  return '<button class="gl-go gl-prep" data-plan-go="' + date + '">\u{1F392} ' + escHtml(label) + ' \u203a</button>';
+}
+// The card's two actions, side by side: pin the ride, or just look at its prep.
+function rideActions(date, pinLabel) {
+  return '<div class="gl-actions">' + pinButton(date, pinLabel) + prepButton(date, 'Prep') + '</div>';
+}
 // The verdict words and colour for a plan, as the pinned line shows them.
 function planVerdictHtml(plan) {
   const pv = plan.verdict;
@@ -1585,7 +1594,7 @@ function tomorrowAction(date) {
   const p = planFor({ date, startHour: null });
   if (p?.w?.fits && p.date === date) return {
     text: ' Tomorrow\u2019s best: <span class="gl-time">' + fmtClock(p.w.start) + ' \u2013 ' + fmtClock(p.w.finish) + '</span> \u00b7 ' + planVerdictHtml(p),
-    button: pinButton(date, 'Pin tomorrow\u2019s ride'),
+    button: rideActions(date, 'Pin tomorrow\u2019s ride'),
   };
   return { text: '', button: '<button class="gl-go" data-plan-go="' + date + '">Plan tomorrow \u203a</button>' };
 }
@@ -4164,14 +4173,14 @@ function renderGlanceable(current, hourly, score) {
   const plan = indoor ? null : pinnedPlan();
   if (plan) {
     el.innerHTML = '<button class="gl-plan-line" data-plan-go="keep">\u{1F4CC} Your ride <span class="gl-time">' + escHtml(planDayLabel(plan.date)) + ' ' + fmt(plan.w.start) + ' \u2013 ' + fmt(plan.w.finish) + '</span> \u00b7 ' + planVerdictHtml(plan) + ' <span class="gl-plan">\u203a</span></button>' + heatWarning + stormWarning + aqiWarning;
+    act.innerHTML = prepButton('keep', 'Prep for this ride');
     return;
   }
-  // The card's one action, under the reasons: a full-width button that pins the
-  // ride, so Today changes the moment it's tapped (the line above becomes
-  // "Your ride ..."). It used to be "Plan it", a link at the end of the
-  // sentence that only opened Prep: Today looked the same after, as if the tap
-  // had done nothing.
-  if (!indoor && timeLead && bestWindow?.fits) act.innerHTML = pinButton(locationNow().date, 'Pin this ride');
+  // The card's actions, under the reasons: "Pin this ride" pins it, so Today
+  // changes the moment it's tapped (the line above becomes "Your ride ..."), and
+  // "Prep" beside it opens the pack list without pinning. Once pinned, the
+  // action is "Prep for this ride".
+  if (!indoor && timeLead && bestWindow?.fits) act.innerHTML = rideActions(locationNow().date, 'Pin this ride');
   // After dark the low score is the dark, not the weather: point at tomorrow instead of "rest day".
   const tomorrow = appState.weather?.daily?.time?.[1];
   if (!bestWindow && !indoor && tomorrow && hourly?.time?.length) {
