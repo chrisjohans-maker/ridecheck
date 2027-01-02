@@ -2192,7 +2192,11 @@ body.dark .gl-plan { color: var(--green-mid); }
 .ar-feel:active { transform: scale(.96); border-color: var(--green); }
 .ar-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; }
 .ar-foot .rp-link.ar-skip { color: var(--text-muted); font-weight: 600; }
-.gl-plan-line { -webkit-appearance: none; appearance: none; background: none; border: 0; padding: 0; font: inherit; color: var(--text-muted); text-align: left; cursor: pointer; line-height: 1.55; }
+/* Today's pinned ride: the tinted row the pin button turns into, so the tap visibly did something. */
+.gl-plan-line { -webkit-appearance: none; appearance: none; display: block; width: 100%; box-sizing: border-box; background: color-mix(in srgb, var(--green) 14%, transparent); border: 0; border-radius: 12px; padding: 10px 12px; font: inherit; color: var(--text); text-align: left; cursor: pointer; line-height: 1.45; }
+#heroAction .rp-plan-btn { min-height: 46px; }
+.gl-go { display: block; width: 100%; min-height: 46px; margin-top: 12px; -webkit-appearance: none; appearance: none; background: none; border: 1.5px solid var(--green); border-radius: 12px; font-family: var(--font-body); font-weight: 700; font-size: .9rem; color: var(--green); cursor: pointer; }
+body.dark .gl-go { border-color: var(--green-mid); color: var(--green-mid); }
 
   </style>
 
@@ -2556,6 +2560,7 @@ input, select, textarea { font-size: 16px !important; }
           <div id="meterLadder"></div>
           <div id="glanceable" style="font-size:0.9rem;color:var(--text-muted);line-height:1.55;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);"></div>
           <div id="heroPills" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
+          <div id="heroAction"></div>
         </div>
 
         <!-- Next-hour precipitation nowcast -->
