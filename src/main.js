@@ -23,7 +23,7 @@ import { isValidEmail, normalizeEmail, reconcile } from './lib/sync.js';
 import { withNBM } from './lib/weather-merge.js';
 import { fetchWithTimeout } from './lib/net.js';
 import { knownPlace, openMeteoGeocodeUrl, fromOpenMeteo } from './lib/places.js';
-import { buildGearList, alignGearWithFuel, airFeels } from './lib/gear.js';
+import { buildGearList, alignGearWithFuel, airFeels, kitTier, effortOffset } from './lib/gear.js';
 import { bestRideWindow, rideStarts, addMinutes } from './lib/window.js';
 import { planRows, planVerdict, layering, wetAround, windSwings, conditionsAt, hourlyFrom, resolvePlan, packKey, rideSnapshot, ridePrompt, logEntryFromRide, onRide } from './lib/plan.js';
 import html2canvas from 'html2canvas-pro';
@@ -3148,12 +3148,9 @@ Best window: ${new Date(best.start).toLocaleTimeString([],{hour:'numeric',minute
     ? (AQ_LEVELS.find(l => appState.airQuality.current.us_aqi <= l.max) || AQ_LEVELS[AQ_LEVELS.length-1]).label
     : null;
 
-  const shareFl = current.apparent_temperature;
-  const shareKit = shareFl < 32 ? '🧥 Full winter kit'
-    : shareFl < 45 ? '🧥 Tights + thermal jersey'
-    : shareFl < 58 ? '👕 Arm warmers + vest'
-    : shareFl < 75 ? '👕 Shorts + jersey'
-    : '👕 Light kit + sunscreen';
+  // The same kit Today and Prep name: for the best window's start when there is one.
+  const shareTier = kitAt(appState.weather.hourly, best?.startIdx, current.apparent_temperature, current.weather_code);
+  const shareKit = (['freezing', 'cold'].includes(shareTier.key) ? '🧥 ' : '👕 ') + shareTier.label;
 
   const text = [
     `🚲 RideCheck — ${appState.geo.city}, ${appState.geo.state || appState.geo.country}`,
@@ -4034,7 +4031,7 @@ function openForecastDayDetail(dayIndex) {
     </div>
     ${bestWindowHtml}
     <div style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;padding:10px 12px;background:var(--bg);border-radius:8px;">
-      👕 ${d.maxFL < 32 ? 'Full winter kit' : d.maxFL < 45 ? 'Tights + thermal jersey' : d.maxFL < 58 ? 'Arm warmers + vest' : d.maxFL < 75 ? 'Shorts and jersey' : 'Light kit + sunscreen'}${[51,53,55,61,63,65,80,81,82,95,96,99].includes(d.code ?? 0) ? ' + rain jacket' : ''}
+      👕 ${kitAt(hourly, best?.startIdx, d.maxFL, d.code).label}${[51,53,55,61,63,65,80,81,82,95,96,99].includes(d.code ?? 0) ? ' + rain jacket' : ''}
     </div>
     <div class="forecast-detail-section-label">Hourly</div>
     <div class="forecast-hours-grid">${hourlyHtml}</div>
@@ -4078,6 +4075,15 @@ function setupForecastDetail() {
 }
 
 // ─── GLANCEABLE SUMMARY ──────────────────────────────────────
+// The kit for a ride starting at hourly index `i` (else for now), on the same
+// ladder and effort shift as the pack list. `as`: 'words' (after "in") or 'label'.
+function kitAt(hourly, i, nowFeels, nowCode) {
+  const at = i != null && Number.isFinite(hourly?.apparent_temperature?.[i]);
+  const feels = at ? hourly.apparent_temperature[i] : nowFeels;
+  const code = at ? hourly.weather_code?.[i] : nowCode;
+  return kitTier(feels + effortOffset(appState.intensity), { snow: SNOW_CODES.includes(code) });
+}
+const kitWordsAt = (...a) => kitAt(...a).words;
 function renderGlanceable(current, hourly, score) {
   const el = $('glanceable');
   if (!el) return;
@@ -4092,13 +4098,9 @@ function renderGlanceable(current, hourly, score) {
 
   const bestWindow = calcBestWindow(hourly);
 
-  // Clothing
-  let kit = '';
-  if (fl < 32)      kit = 'full winter kit';
-  else if (fl < 45) kit = 'tights and thermal jersey';
-  else if (fl < 58) kit = 'arm warmers and a vest';
-  else if (fl < 75) kit = 'shorts and jersey';
-  else               kit = 'light kit and sunscreen';
+  // Clothing: the pack list's kit (kitTier), for the ride's start and your effort,
+  // so "Ride 2:00 PM – 3:34 PM in …" names what Prep tells you to pack.
+  const kit = kitWordsAt(hourly, bestWindow?.startIdx, fl, code);
 
   // Best window — as long as the ride, start to finish
   let windowText = '';
