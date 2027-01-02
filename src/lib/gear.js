@@ -22,12 +22,22 @@ export function effortOffset(intensity) {
 // a pack list of tights and a thermal jersey. `feelEff` is feels-like °F shifted
 // for effort (effortOffset); snow dresses as freezing. `words` reads after "in";
 // `label` stands alone.
-export function kitTier(feelEff, { snow = false } = {}) {
-  if (snow || feelEff < 32) return { key: 'freezing', words: 'a winter jacket and thermal tights', label: 'Winter jacket + thermal tights' };
-  if (feelEff < 45) return { key: 'cold', words: 'tights and a thermal jersey', label: 'Tights + thermal jersey' };
-  if (feelEff < 58) return { key: 'cool', words: 'knee warmers and long sleeves', label: 'Knee warmers + long sleeves' };
-  if (feelEff < 75) return { key: 'mild', words: 'shorts and a jersey', label: 'Shorts + jersey' };
-  return { key: 'warm', words: 'light kit and sunscreen', label: 'Light kit + sunscreen' };
+// `commute`: everyday clothes for the same bands, not cycling kit.
+const COMMUTE_KIT = {
+  freezing: ['a winter jacket and warm trousers', 'Winter jacket + warm trousers'],
+  cold:     ['a warm jacket and long trousers', 'Warm jacket + trousers'],
+  cool:     ['a light jacket and long trousers', 'Light jacket + trousers'],
+  mild:     ['light layers', 'Light layers'],
+  warm:     ['light clothes and sunscreen', 'Light clothes + sunscreen'],
+};
+export function kitTier(feelEff, { snow = false, commute = false } = {}) {
+  const t = snow || feelEff < 32 ? { key: 'freezing', words: 'a winter jacket and thermal tights', label: 'Winter jacket + thermal tights' }
+    : feelEff < 45 ? { key: 'cold', words: 'tights and a thermal jersey', label: 'Tights + thermal jersey' }
+    : feelEff < 58 ? { key: 'cool', words: 'knee warmers and long sleeves', label: 'Knee warmers + long sleeves' }
+    : feelEff < 75 ? { key: 'mild', words: 'shorts and a jersey', label: 'Shorts + jersey' }
+    : { key: 'warm', words: 'light kit and sunscreen', label: 'Light kit + sunscreen' };
+  if (commute) [t.words, t.label] = COMMUTE_KIT[t.key];
+  return t;
 }
 
 // Rain and storms, freezing drizzle and freezing rain included (snow is separate).
@@ -93,13 +103,26 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
                   : '';
   const temps = airFeels(current.temperature_2m, fl, tempUnit);
   const deg = f => `${toDisplay(f, tempUnit)}${unitLabel(tempUnit)}`;
-  const tier = kitTier(flEff, { snow: isSnowing });
+  const commute = rideType === 'commute';
+  const tier = kitTier(flEff, { snow: isSnowing, commute });
   const wetNow = isRaining || isSnowing;
   // Below freezing the top is a winter jacket over a base layer. (It used to be
   // the base layer and the same wind vest as at 41°F: less on top in the cold.)
   // Wet at the start, the jacket is the waterproof one.
   const jacketInKit = tier.key === 'freezing' && wetNow;
-  if (tier.key === 'freezing') gear.push({ icon:'🧥', cat:'Clothing',
+  if (commute) {
+    // Commuting: the same bands in everyday clothes, not bib shorts and jerseys.
+    const [name, why] = {
+      freezing: [jacketInKit ? 'Waterproof winter jacket + thermal base layer + warm trousers' : 'Winter jacket + thermal base layer + warm trousers', jacketInKit ? 'a waterproof jacket keeps the wet out of your warm layers' : 'a windproof jacket over a warm base layer'],
+      cold:     ['Insulated jacket + long trousers or tights', 'keep legs and core warm'],
+      cool:     ['Light jacket or softshell + long trousers', 'cover up, and open the jacket as you warm up'],
+      mild:     ['Breathable shirt + light layers', 'easy riding weather'],
+      warm:     ['Light, breathable clothes', "go light and you'll arrive less sweaty"],
+    }[tier.key];
+    const lead = { freezing: flEff < 20 ? 'Deep cold' : flEff < 32 ? 'Freezing' : 'Snow', cold: 'Cold', cool: 'Cool', mild: 'Perfect temp', warm: 'Warm' }[tier.key];
+    gear.push({ icon: ['freezing', 'cold'].includes(tier.key) ? '🧥' : '👕', cat:'Clothing', name, reason:`${lead}${forEffort}: ${temps} — ${why}` });
+  }
+  else if (tier.key === 'freezing') gear.push({ icon:'🧥', cat:'Clothing',
     name: jacketInKit ? 'Thermal bib tights + base layer + waterproof winter jacket' : 'Thermal bib tights + base layer + winter jacket',
     reason: `${flEff < 20 ? 'Deep cold' : flEff < 32 ? 'Freezing' : 'Snow'}${forEffort}: ${temps} — ${jacketInKit ? 'a waterproof jacket keeps the wet out of your warm layers' : 'a windproof jacket over a warm base layer'}` });
   else if (tier.key === 'cold') gear.push({ icon:'🧥', cat:'Clothing', name:'Bib tights + thermal jersey', reason:`Cold${forEffort}: ${temps} — keep legs and core warm` });
@@ -108,7 +131,11 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   else                            gear.push({ icon:'👕', cat:'Clothing', name:'Bib shorts + lightweight jersey', reason:`Warm${forEffort}: ${temps} — go light and breathe` });
 
   // MID / WIND LAYER — over a thermal jersey, not under a winter or rain jacket
-  if (!wetNow && tier.key === 'cold')
+  // (commuting, the jacket is the layer; on a windy mild day, a light windproof one)
+  if (commute) {
+    if (!wetNow && tier.key === 'mild' && wind > 18) gear.push({ icon:'🧥', cat:'Clothing', name:'Light windproof jacket', reason:`${toWindDisplay(wind, tempUnit)} wind — a shell over your shirt` });
+  }
+  else if (!wetNow && tier.key === 'cold')
     gear.push({ icon:'🦺', cat:'Clothing', name:'Wind vest / gilet', reason:'Insulates core without overheating arms' });
   else if (!wetNow && tier.key !== 'freezing' && wind > 18 && flEff < 65)
     gear.push({ icon:'🦺', cat:'Clothing', name:'Wind vest / gilet', reason:`${toWindDisplay(wind, tempUnit)} wind — protect your chest` });
@@ -128,9 +155,10 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
 
   // FEET — like hands, they don't warm up with effort, so raw feels-like. Cold
   // feet used to get nothing: shoe covers only came up for rain.
+  // (Commuting in everyday shoes: boots and socks rather than overshoes.)
   const wetFeet = wetNow || (rainLikely && duration !== 'short');
-  if (fl < 32 || isSnowing)     gear.push({ icon:'🥾', cat:'Clothing', name:'Insulated overshoes + wool socks', reason:`Toes go numb first — ${fl < 32 ? 'below freezing' : 'in snow'} they need insulation${wetFeet ? ' and a waterproof cover' : ''}` });
-  else if (fl < 45)             gear.push({ icon:'🧦', cat:'Clothing', name: wetFeet ? 'Waterproof overshoes + wool socks' : 'Toe covers + wool socks', reason:`Feet don't warm up with effort${wetFeet ? ', and wet feet get cold fast' : ` — cold toes start below ${deg(45)} feels-like`}` });
+  if (fl < 32 || isSnowing)     gear.push({ icon:'🥾', cat:'Clothing', name: commute ? 'Insulated waterproof boots + wool socks' : 'Insulated overshoes + wool socks', reason:`Toes go numb first — ${fl < 32 ? 'below freezing' : 'in snow'} they need insulation${wetFeet ? ' and a waterproof cover' : ''}` });
+  else if (fl < 45)             gear.push({ icon:'🧦', cat:'Clothing', name: commute ? (wetFeet ? 'Waterproof shoes + wool socks' : 'Warm shoes + wool socks') : wetFeet ? 'Waterproof overshoes + wool socks' : 'Toe covers + wool socks', reason:`Feet don't warm up with effort${wetFeet ? ', and wet feet get cold fast' : ` — cold toes start below ${deg(45)} feels-like`}` });
 
   // RAIN GEAR — for wet weather anywhere in the ride's hours, not just at the start
   // (a freezing start's winter jacket is already the waterproof one)
@@ -140,7 +168,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
     reason: maxPop > 50 ? `${Math.round(maxPop)}% chance of ${wetWord} ${ahead}` : `${wetWord === 'snow' ? 'Snow' : 'Rain'} forecast ${ahead}` });
   // Wet feet in mild weather (cold feet are covered above, waterproof when wet)
   if (wetFeet && fl >= 45) {
-    const shoeType = bikeType === 'mtb' ? 'Waterproof MTB shoe covers' : 'Shoe covers / overshoes';
+    const shoeType = commute ? 'Waterproof shoes or overshoes' : bikeType === 'mtb' ? 'Waterproof MTB shoe covers' : 'Shoe covers / overshoes';
     gear.push({ icon:'👟', cat:'Rain gear', name:shoeType, reason:'Wet feet destroy comfort within 20 minutes' });
   }
   // Tyre advice for wet conditions by bike type
@@ -162,6 +190,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   else if (dusk)               gear.push({ icon:'🔦', cat:'Sun & visibility', name:'Front + rear lights', reason: dl.fits === false
     ? "The full ride doesn't fit before dark — bring lights if you ride it all"
     : `You finish ${Math.max(0, dl.spareMin)} min before sunset, as the light goes` });
+  else if (commute)            gear.push({ icon:'🔦', cat:'Sun & visibility', name:'Front + rear lights', reason:'Commuting in traffic — be seen, day or night' });
 
   // HELMET — always
   gear.push({ icon:'⛑️', cat:'Safety', name:'Helmet', reason:'Always.' });
@@ -212,9 +241,12 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   else if (duration === 'long') gear.push({ icon:'🥙', cat:'Hydration & fuel', name:'3+ gels/bars + real food', reason:'Fuel every 30–45 min — more on hot days' });
 
   // RIDE-TYPE EXTRAS
-  if (rideType === 'commute') {
+  if (commute) {
     gear.push({ icon:'💼', cat:'Commute essentials', name:'Pannier or dry bag', reason:'Keep work clothes and laptop dry and crumple-free' });
-    if (rainLikely) gear.push({ icon:'🔒', cat:'Commute essentials', name:'D-lock or chain lock', reason:'Leaving your bike outside while you work' });
+    // Every commute: the bike waits outside all day, rain or not (this used to
+    // come up only when rain was likely).
+    gear.push({ icon:'🔒', cat:'Commute essentials', name:'D-lock or chain lock', reason:'Leaving your bike outside while you work' });
+    if (tier.key === 'warm') gear.push({ icon:'👕', cat:'Commute essentials', name:'Spare shirt + wipes', reason:'Arrive fresh — a warm commute means a sweaty shirt' });
   }
   if (rideType === 'mtb') {
     gear.push({ icon:'🛡️', cat:'MTB extras', name:'Knee & elbow pads', reason:'Trail riding — protection matters more than weight' });
