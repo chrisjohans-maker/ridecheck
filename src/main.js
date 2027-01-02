@@ -4081,7 +4081,7 @@ function kitAt(hourly, i, nowFeels, nowCode) {
   const at = i != null && Number.isFinite(hourly?.apparent_temperature?.[i]);
   const feels = at ? hourly.apparent_temperature[i] : nowFeels;
   const code = at ? hourly.weather_code?.[i] : nowCode;
-  return kitTier(feels + effortOffset(appState.intensity), { snow: SNOW_CODES.includes(code) });
+  return kitTier(feels + effortOffset(appState.intensity), { snow: SNOW_CODES.includes(code), commute: appState.rideType === 'commute' });
 }
 const kitWordsAt = (...a) => kitAt(...a).words;
 function renderGlanceable(current, hourly, score) {

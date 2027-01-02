@@ -274,3 +274,29 @@ describe('kitTier — one ladder for every kit name', () => {
     expect([effortOffset('hard'), effortOffset('moderate'), effortOffset('easy')]).toEqual([8, 0, -6]);
   });
 });
+
+describe('buildGearList — commuting', () => {
+  const wx = (air, feels, extra = {}) => ({ temperature_2m: air, apparent_temperature: feels, wind_speed_10m: 9, uv_index: 1, weather_code: 3, ...extra });
+  const list = c => names(buildGearList(c, emptyHourly, 'commute', 'short', 'commuter', 'moderate', 'F'));
+
+  it('names everyday clothes, not cycling kit', () => {
+    const l = list(wx(41, 34));
+    expect(l).toContain('Insulated jacket + long trousers or tights');
+    expect(l.some(n => /bib|jersey|Wind vest/i.test(n))).toBe(false);
+    expect(l).toContain('Warm shoes + wool socks');
+  });
+  it('packs a lock on every commute, not only when rain is likely', () => {
+    expect(list(wx(65, 65))).toContain('D-lock or chain lock');
+  });
+  it('always packs lights, and a spare shirt when it\'s warm', () => {
+    const l = list(wx(82, 84, { uv_index: 7 }));
+    expect(l).toEqual(expect.arrayContaining(['Front + rear lights', 'Spare shirt + wipes', 'Light, breathable clothes']));
+  });
+  it('wet and mild: waterproof shoes, not cycling overshoes', () => {
+    expect(list(wx(58, 56, { weather_code: 63 }))).toContain('Waterproof shoes or overshoes');
+  });
+  it('kitTier says the same words for a commute', () => {
+    expect(kitTier(34, { commute: true })).toMatchObject({ key: 'cold', words: 'a warm jacket and long trousers' });
+    expect(kitTier(34).words).toBe('tights and a thermal jersey');
+  });
+});
