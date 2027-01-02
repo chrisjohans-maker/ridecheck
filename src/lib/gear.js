@@ -11,7 +11,19 @@ export function airFeels(air, feels, tempUnit) {
   return `${deg(air)}, feels ${deg(feels)}`;
 }
 
-export function buildGearList(current, hourly, rideType, duration, bikeType, intensity, tempUnit) {
+// Rain and storms, freezing drizzle and freezing rain included (snow is separate).
+const RAIN_CODES = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99];
+
+// `ride` says which hours the list is for. Prep passes the ride's own hours, so
+// the pack list reads the same hours as its "During your ride" table:
+//   hours     how many hours of `hourly` (from the first at or after now) the ride
+//             covers; default 4, the old fixed look-ahead
+//   later     the ride starts in a later hour, so it's "at your start", not "right now"
+//   layer     Prep's layering() for the ride ({ kind, delta }): the extra-layer
+//             item follows it, so it can't disagree with "Layer to carry"
+//   daylight  { fits, spareMin }: the ride doesn't fit before dark, or finishes
+//             within 30 minutes of sunset, so it needs lights
+export function buildGearList(current, hourly, rideType, duration, bikeType, intensity, tempUnit, ride = {}) {
   if (rideType === 'stationary' || bikeType === 'stationary') return buildIndoorGearList(duration);
 
   const gear = [];
@@ -21,7 +33,7 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   const uv    = current.uv_index ?? 0;
   const wmo   = current.weather_code;
 
-  const isRaining = [51,53,55,61,63,65,80,81,82,95,96,99].includes(wmo);
+  const isRaining = RAIN_CODES.includes(wmo);
   const isSnowing = SNOW_CODES.includes(wmo);
   const isFoggy   = [45,48].includes(wmo);
 
@@ -33,17 +45,29 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
                         : 0;
   const flEff = fl + intensityOffset; // effective feels-like for clothing decisions
 
-  // Look 4 hours ahead from NOW (not from start of array)
-  const now4h     = new Date();
+  // The ride's hours: from the first hour at or after now (Prep hands over the
+  // hourly block from the ride's start), as many as the ride covers.
+  const span      = Math.max(1, Math.round(ride.hours ?? 4));
+  const ahead     = ride.hours != null ? 'during your ride' : 'in the next 4 hours';
+  const now       = new Date();
   const hourlyTimes = hourly?.time || [];
-  const nowIdx    = hourlyTimes.findIndex(t => new Date(t) >= now4h);
+  const nowIdx    = hourlyTimes.findIndex(t => new Date(t) >= now);
   const startIdx  = nowIdx >= 0 ? nowIdx : 0;
-  const nextPop   = (hourly?.precipitation_probability || []).slice(startIdx, startIdx + 4);
-  const nextFL    = (hourly?.apparent_temperature || hourly?.temperature_2m || []).slice(startIdx, startIdx + 4);
-  const maxPop4h  = Math.max(...nextPop, 0);
-  const minFL4h   = nextFL.length ? Math.min(...nextFL) : fl;
-  const rainLikely  = isRaining || maxPop4h > 50;
-  const coldComing  = minFL4h < fl - 8;
+  const next      = k => (hourly?.[k] || []).slice(startIdx, startIdx + span).filter(Number.isFinite);
+  const nextPop   = next('precipitation_probability');
+  const nextFL    = next('apparent_temperature').length ? next('apparent_temperature') : next('temperature_2m');
+  const nextCodes = next('weather_code');
+  const maxPop    = Math.max(...nextPop, 0);
+  const minFL     = nextFL.length ? Math.min(...nextFL) : fl;
+  const uvMax     = Math.max(uv, ...next('uv_index'));
+  const rainAhead = nextCodes.some(c => RAIN_CODES.includes(c));
+  const snowAhead = isSnowing || nextCodes.some(c => SNOW_CODES.includes(c));
+  const wetWord   = snowAhead && !isRaining && !rainAhead ? 'snow' : 'rain';
+  const rainLikely  = isRaining || isSnowing || rainAhead || snowAhead || maxPop > 50;
+  const dropF     = ride.layer ? (ride.layer.kind === 'add' ? ride.layer.delta : 0) : Math.max(0, fl - minFL);
+  const coldComing  = ride.layer ? ride.layer.kind === 'add' : dropF > 8;
+  const degDelta  = f => `${Math.round(tempUnit === 'C' ? f * 5 / 9 : f)}${unitLabel(tempUnit)}`;
+  const when      = ride.later ? 'at your start' : 'right now';
 
   // BASE LAYER — uses intensity-adjusted effective temp
   // The kit is picked on feels-like shifted for effort, so say which effort.
@@ -70,10 +94,12 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   // NECK / EARS
   if (flEff < 45)               gear.push({ icon:'🧣', cat:'Clothing', name:'Neck gaiter + ear covers', reason:'Seals the cold gap between collar and helmet' });
 
-  // RAIN GEAR
-  if (isRaining)               gear.push({ icon:'🌧️', cat:'Rain gear', name:'Waterproof cycling jacket', reason:`${WMO_SHORT[wmo] || 'Rain'} right now — stay dry or you'll get cold fast` });
-  else if (rainLikely)         gear.push({ icon:'🌂', cat:'Rain gear', name:'Packable rain cape', reason:`${Math.round(maxPop4h)}% chance of rain in the next 4 hours` });
-  if (isRaining || (rainLikely && duration !== 'short')) {
+  // RAIN GEAR — for wet weather anywhere in the ride's hours, not just at the start
+  if (isRaining)               gear.push({ icon:'🌧️', cat:'Rain gear', name:'Waterproof cycling jacket', reason:`${WMO_SHORT[wmo] || 'Rain'} ${when} — stay dry or you'll get cold fast` });
+  else if (isSnowing)          gear.push({ icon:'🌨️', cat:'Rain gear', name:'Waterproof cycling jacket', reason:`Snow ${when} — a waterproof shell keeps melting snow out of your layers` });
+  else if (rainLikely)         gear.push({ icon:'🌂', cat:'Rain gear', name: wetWord === 'snow' ? 'Packable waterproof shell' : 'Packable rain cape',
+    reason: maxPop > 50 ? `${Math.round(maxPop)}% chance of ${wetWord} ${ahead}` : `${wetWord === 'snow' ? 'Snow' : 'Rain'} forecast ${ahead}` });
+  if (isRaining || isSnowing || (rainLikely && duration !== 'short')) {
     const shoeType = bikeType === 'mtb' ? 'Waterproof MTB shoe covers' : 'Shoe covers / overshoes';
     gear.push({ icon:'👟', cat:'Rain gear', name:shoeType, reason:'Wet feet destroy comfort within 20 minutes' });
   }
@@ -81,12 +107,21 @@ export function buildGearList(current, hourly, rideType, duration, bikeType, int
   if (isRaining && bikeType === 'road') gear.push({ icon:'🔧', cat:'Pre-ride checks', name:'Drop tyre pressure 5–10 psi', reason:'Lower pressure improves wet grip on road tyres significantly' });
   if (isRaining && bikeType === 'gravel') gear.push({ icon:'🔧', cat:'Pre-ride checks', name:'Mudguards / fenders if fitted', reason:'Gravel + rain = rooster tail up your back without coverage' });
 
-  if (coldComing)              gear.push({ icon:'🧥', cat:'Clothing', name:'Extra layer in jersey pocket', reason:`Feels like temp drops ${Math.round(Math.abs(fl - minFL4h))}${unitLabel(tempUnit)} in the next few hours` });
+  if (coldComing)              gear.push({ icon:'🧥', cat:'Clothing', name:'Extra layer in jersey pocket', reason: ride.layer
+    ? `Cools ${degDelta(dropF)} on the bike by the finish`
+    : `Feels-like drops ${degDelta(dropF)} ${ahead}` });
 
-  // EYEWEAR + SUN
-  if (uv >= 6)                 gear.push({ icon:'🕶️', cat:'Sun & visibility', name:'Sunglasses + SPF 50 sunscreen', reason:`UV index ${Math.round(uv)} — high burn risk on exposed skin` });
-  else if (uv >= 3 || isFoggy) gear.push({ icon:'🕶️', cat:'Sun & visibility', name:'Sunglasses / clear lenses', reason: isFoggy ? 'Clear lenses improve contrast in fog' : `UV ${Math.round(uv)} — protect your eyes` });
+  // EYEWEAR + SUN — the strongest sun of the ride, not just its first hour
+  const uvAt = uvMax > uv + 0.5 ? ` ${ahead}` : '';
+  if (uvMax >= 6)              gear.push({ icon:'🕶️', cat:'Sun & visibility', name:'Sunglasses + SPF 50 sunscreen', reason:`UV index ${Math.round(uvMax)}${uvAt} — high burn risk on exposed skin` });
+  else if (uvMax >= 3 || isFoggy) gear.push({ icon:'🕶️', cat:'Sun & visibility', name:'Sunglasses / clear lenses', reason: isFoggy ? 'Clear lenses improve contrast in fog' : `UV ${Math.round(uvMax)}${uvAt} — protect your eyes` });
+  // LIGHTS — in fog, or when the ride runs past sunset or finishes close to it
+  const dl = ride.daylight;
+  const dusk = dl && (dl.fits === false || (dl.spareMin != null && dl.spareMin < 30));
   if (isFoggy)                 gear.push({ icon:'🔦', cat:'Sun & visibility', name:'Front + rear lights (flashing)', reason:'Fog cuts driver visibility dramatically — be seen' });
+  else if (dusk)               gear.push({ icon:'🔦', cat:'Sun & visibility', name:'Front + rear lights', reason: dl.fits === false
+    ? "The full ride doesn't fit before dark — bring lights if you ride it all"
+    : `You finish ${Math.max(0, dl.spareMin)} min before sunset, as the light goes` });
 
   // HELMET — always
   gear.push({ icon:'⛑️', cat:'Safety', name:'Helmet', reason:'Always.' });
