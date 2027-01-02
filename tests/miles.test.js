@@ -137,3 +137,35 @@ describe('globe camera', () => {
     expect(fitZoom(0, W, H, R)).toBe(ZMAX);
   });
 });
+
+describe('the ride that reached a city', () => {
+  const opts = { scopeLabel: '2026', allTime: false, perDay: false, date: d => d.slice(5, 10), dist: mi => `${Math.round(mi)} mi` };
+  it('is the ride that took the total past it, counted in date order', async () => {
+    const { crossingRides } = await import('../src/lib/milessheet.js');
+    const rides = [ride('2026-06-03', 50), ride('2026-06-01', 50), ride('2026-06-05', 80), ride('2026-06-06', 10)];
+    const m = milestones(rides, CHI);
+    const x = crossingRides(rides, m.reached);
+    expect(x.get('Milwaukee')).toMatchObject({ n: 2, e: { date: '2026-06-03T08:00' } });   // 100 mi ≥ 81
+    expect(x.get('Indianapolis')).toMatchObject({ n: 3, e: { date: '2026-06-05T08:00' } });
+    expect(x.has('Detroit')).toBe(false);
+  });
+  it('names the ride, with how long, the weather and how it felt', async () => {
+    const { rideLine } = await import('../src/lib/milessheet.js');
+    const e = { date: '2026-09-12T10:45', distanceMi: 32.1, durationMins: 135, tempF: 61, weatherIcon: '🌤️', feel: 'great' };
+    expect(rideLine({ e, n: 98 }, opts)).toBe('🏁 Your 98th ride of 2026 got you there: 09-12 · 32 mi · 2h 15m · 🌤️ 61°F · 😄 Great');
+    expect(rideLine({ e, n: 98 }, { ...opts, tempUnit: 'C' })).toContain('🌤️ 16°C');
+    expect(rideLine({ e: { ...e, durationMins: 45, feel: null, tempF: null }, n: 1 }, { ...opts, allTime: true })).toBe('🏁 Your 1st ride got you there: 09-12 · 32 mi · 45 min');
+    expect(rideLine({ e, n: 12 }, { ...opts, scopeLabel: 'Dec 2026' })).toContain('Your 12th ride of Dec 2026');
+  });
+  it("doesn't claim what a rebuilt entry or a texted link never recorded", async () => {
+    const { rideLine } = await import('../src/lib/milessheet.js');
+    const e = { date: '2026-09-12T10:45', distanceMi: 32.1, durationMins: 135, tempF: 61, feel: 'great', source: 'reconstructed' };
+    expect(rideLine({ e, n: 98 }, opts)).toBe('🏁 Your 98th ride of 2026 got you there: 09-12 · 32 mi');
+    expect(rideLine({ e: { date: '2026-09-12T12:00', distanceMi: 32.1 }, n: 98 }, { ...opts, perDay: true })).toBe('🏁 Day 98 on the bike in 2026 got you there: 09-12 · 32 mi that day');
+    expect(rideLine({ e, n: 5 }, { ...opts, scopeLabel: 'Rides' })).toMatch(/^🏁 Your 5th ride got you there/);
+  });
+  it('counts ordinals the English way', async () => {
+    const { ordinal } = await import('../src/lib/milessheet.js');
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111, 112].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th', '112th']);
+  });
+});

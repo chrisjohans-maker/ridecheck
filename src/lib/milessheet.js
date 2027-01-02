@@ -4,22 +4,61 @@
 // (src/lib/globe.js) loads through `loadGlobe`, so it costs nothing until
 // shown; if it can't load, the list still works.
 //
-//   const sheet = mountMiles(root, { rides, home, trip, scopeLabel, allTime, unit, loadGlobe, watchCta })
+//   const sheet = mountMiles(root, { rides, home, trip, scopeLabel, allTime, unit, tempUnit, perDay, loadGlobe, watchCta })
 //   sheet.destroy()
+// `perDay`: the rides are a day's miles each (a texted link), not log entries.
 import { milestones, contextLine } from './context.js';
+import { toDisplay } from './units.js';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const FEEL = { great: '\u{1F604} Great', good: '\u{1F44D} Good', tough: '\u{1F624} Tough', bad: '\u{1F61E} Bad' };
+export const ordinal = n => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+const duration = m => (m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)}h${Math.round(m % 60) ? ` ${Math.round(m % 60)}m` : ''}`);
 
-export function mountMiles(root, { rides, home, trip, scopeLabel, allTime, unit = 'mi', loadGlobe, watchCta = false, reduced = false }) {
+// The ride that took the total past each city: city name → { e, n }, the
+// log entry and which ride of the slice it was (1 = the first). Same order
+// as milestones(), so it's the ride whose date the city's row shows.
+export function crossingRides(rides, reached) {
+  const sorted = (rides || []).filter(e => e && typeof e.date === 'string' && e.distanceMi > 0)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const cities = reached.filter(c => !c.world), out = new Map();
+  let run = 0, i = 0;
+  sorted.forEach((e, k) => {
+    run += e.distanceMi;
+    while (i < cities.length && cities[i].mi <= run) out.set(cities[i++].name, { e, n: k + 1 });
+  });
+  return out;
+}
+
+// "🏁 Your 98th ride of 2026 got you there: Sep 12 · 32 mi · 2h 15m · 🌤️ 61°F · 😄 Great".
+// A texted link only has each day's miles: "Day 98 on the bike in 2026 …: Sep 12 · 32 mi
+// that day". A rebuilt log entry's time and feel were never reported: date and miles only.
+export function rideLine({ e, n }, { scopeLabel, allTime, perDay, date, dist, tempUnit = 'F' }) {
+  const scoped = !allTime && /^(?:[A-Z][a-z]{2} )?\d{4}$/.test(scopeLabel || '');
+  const who = perDay ? `Day ${n} on the bike${scoped ? ` in ${scopeLabel}` : ''}` : `Your ${ordinal(n)} ride${scoped ? ` of ${scopeLabel}` : ''}`;
+  const bits = [date(e.date), dist(e.distanceMi) + (perDay ? ' that day' : '')];
+  if (!perDay && e.source !== 'reconstructed') {
+    if (e.durationMins > 0) bits.push(duration(e.durationMins));
+    if (typeof e.tempF === 'number' && isFinite(e.tempF)) bits.push(`${e.weatherIcon ? `${e.weatherIcon} ` : ''}${toDisplay(e.tempF, tempUnit)}\u00b0${tempUnit}`);
+    if (FEEL[e.feel]) bits.push(FEEL[e.feel]);
+  }
+  return `\u{1F3C1} ${who} got you there: ${bits.join(' \u00b7 ')}`;
+}
+
+export function mountMiles(root, { rides, home, trip, scopeLabel, allTime, unit = 'mi', tempUnit = 'F', perDay = false, loadGlobe, watchCta = false, reduced = false }) {
   const m = milestones(rides, home, { pin: trip && trip.kind !== 'world' ? trip.to : null });
   if (!m) return null;
   const dist = mi => unit === 'km' ? `${Math.round(mi * 1.60934).toLocaleString()} km` : `${Math.round(mi).toLocaleString()} mi`;
   const years = new Set(m.reached.map(r => r.date.slice(0, 4)));
   const withYear = allTime && years.size > 1;
-  const date = t => { const d = new Date(t); return `${MON[d.getMonth()]} ${d.getDate()}${withYear ? `, ${d.getFullYear()}` : ''}`; };
+  // A date-only string ("2026-06-14", an imported ride) is that day, not UTC
+  // midnight, which is still the day before west of Greenwich.
+  const date = t => { const d = new Date(typeof t === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t) ? `${t}T12:00` : t); return `${MON[d.getMonth()]} ${d.getDate()}${withYear ? `, ${d.getFullYear()}` : ''}`; };
   const $ = sel => root.querySelector(sel);
   const cities = m.reached.filter(c => !c.world);
+  const crossing = crossingRides(rides, m.reached);
+  const rideOf = c => { const x = crossing.get(c.name); return x ? rideLine(x, { scopeLabel, allTime, perDay, date, dist, tempUnit }) : ''; };
 
   const row = c => c.world
     ? `<div class="mm-row mm-row-world" data-mi="${c.mi}"><span class="mm-date">${date(c.date)}</span><span class="mm-name">\u{1F30D} ${esc(c.name)}</span><span class="mm-mi">${dist(c.mi)}</span></div>`
@@ -72,8 +111,11 @@ export function mountMiles(root, { rides, home, trip, scopeLabel, allTime, unit 
       nx.classList.toggle('mm-next-world', !!next.world);
     }
     const when = sel && m.reached.find(c => c.name === sel.name && c.mi <= mi + 1e-9);
+    // A city reached: how far it is, and the ride that got there. One ahead: how far to go.
+    const ride = when ? rideOf(sel) : '';
     $('.mm-cap').innerHTML = !sel ? ''
-      : `<b>${esc(sel.name)}</b> · ${dist(sel.mi)} from ${esc(home.name)} · ${when ? `reached ${date(when.date)}` : `${dist(sel.mi - mi)} to go`}`;
+      : `<b>${esc(sel.name)}</b> · ${dist(sel.mi)} from ${esc(home.name)}${when ? (ride ? '' : ` · reached ${date(when.date)}`) : ` · ${dist(sel.mi - mi)} to go`}`
+        + (ride ? `<span class="mm-ride">${esc(ride)}</span>` : '');
     root.querySelectorAll('.mm-row').forEach(r => {
       r.classList.toggle('ahead', +r.dataset.mi > mi + 1e-9);
       r.classList.toggle('on', !!sel && r.dataset.mm === sel.name);
