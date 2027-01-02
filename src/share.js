@@ -27,7 +27,7 @@ function show(hash) {
   document.getElementById('rTitle').textContent = allTime ? 'Miles ridden, mapped'
     : /^\d{4}$/.test(scope) ? 'A year of riding, mapped' : 'A month of riding, mapped';
   const sheet = mountMiles(root, {
-    rides, home, trip, scopeLabel: scope || 'Rides', allTime, unit,
+    rides, home, trip, scopeLabel: scope || 'Rides', allTime, unit, perDay: true,   // the link carries a day's miles each
     loadGlobe: () => import('./lib/globe.js'), watchCta: true,
     reduced: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   });

@@ -3334,7 +3334,7 @@ function openMilesSheet() {
   document.body.style.overflow = 'hidden';
   $('milesSheet').scrollTop = 0;
   milesState = mountMiles($('milesSheetBody'), {
-    ...milesScope, unit: appState.unit, loadGlobe,
+    ...milesScope, unit: appState.unit, tempUnit: appState.tempUnit, loadGlobe,
     reduced: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   });
   if (!milesState) closeMilesSheet();

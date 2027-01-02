@@ -20,6 +20,7 @@
 .mm-scrub::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--surface); border: 2px solid var(--green-mid); cursor: pointer; }
 .mm-cap { min-height: 1.3em; margin-top: 8px; font-size: .8rem; color: var(--text-muted); text-align: center; }
 .mm-cap b { color: var(--text); }
+.mm-ride { display: block; margin-top: 3px; font-size: .76rem; line-height: 1.4; color: var(--text-muted); }
 .mm-next { display: block; width: 100%; -webkit-appearance: none; appearance: none; font: inherit; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin: 4px 0 6px; cursor: pointer; }
 .mm-next.on { border-color: var(--text-muted); }
 .mm-next-top { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; font-weight: 600; }
